@@ -2,6 +2,8 @@
 work on the wiki (agent.wiki_ingest runs the keeper, one commit per file).
 
     read      wiki_search · wiki_read                          find pages; read one as a file
+    kb        add_point · update_point · merge_points ·        knowledge points as deltas: ids
+              remove_point                                     and counts are the harness's
     edit      create_page · add_to_page · change_in_page ·     add, change or delete a passage;
               delete_from_page · delete_page · move_page       create, delete or move a page
     versions  wiki_history · wiki_diff · wiki_restore ·        git log and show; a page as of a
@@ -23,16 +25,19 @@ from typing import Any
 
 from agent.tools.wiki_tools.edit import (add_to_page, change_in_page, create_page, delete_from_page,
                                          delete_page, move_page)
+from agent.tools.wiki_tools.kb import add_point, merge_points, remove_point, update_point
 from agent.tools.wiki_tools.keeper import Keeper
 from agent.tools.wiki_tools.read import wiki_read, wiki_search
 from agent.tools.wiki_tools.versions import (finish, wiki_diff, wiki_history, wiki_restore,
                                              wiki_revert)
 
-__all__ = ["Keeper", "TOOLS", "END_TOOL", "for_keeper", "wiki_search", "wiki_read", "create_page",
+__all__ = ["Keeper", "TOOLS", "END_TOOL", "for_keeper", "wiki_search", "wiki_read", "add_point",
+           "update_point", "merge_points", "remove_point", "create_page",
            "add_to_page", "change_in_page", "delete_from_page", "delete_page", "move_page",
            "wiki_history", "wiki_diff", "wiki_restore", "wiki_revert", "finish"]
 
-TOOLS = ("wiki_search", "wiki_read", "create_page", "add_to_page", "change_in_page",
+TOOLS = ("wiki_search", "wiki_read", "add_point", "update_point", "merge_points", "remove_point",
+         "create_page", "add_to_page", "change_in_page",
          "delete_from_page", "delete_page", "move_page", "wiki_history", "wiki_diff",
          "wiki_restore", "wiki_revert", "finish")
 END_TOOL = "finish"
@@ -182,15 +187,65 @@ def for_keeper(keeper: Keeper) -> list[Any]:
         return _dump(wiki_revert(keeper, rev))
 
     @function_tool(name_override="finish")
-    def _finish(message: str) -> str:
-        """The raw file is folded in: end with the commit message.
+    def _finish(message: str, skipped: str = "") -> str:
+        """The raw file is folded in: end with the commit message. Refused while a tagged
+        item has no edit in its tagged area and no reason in skipped.
 
         Args:
             message: one line - what changed in the wiki, and why.
+            skipped: items left out, each with its reason: "2: kp-0012 says it; 4: ...".
         """
-        return _dump(finish(keeper, message))
+        return _dump(finish(keeper, message, skipped))
 
-    tools = {"wiki_search": _wiki_search, "wiki_read": _wiki_read, "create_page": _create_page,
+    @function_tool(name_override="add_point")
+    def _add_point(page: str, text: str, section: str = "") -> str:
+        """Add a knowledge point - one bullet - to a page; the harness gives its id.
+        Refused, with its id, when a point of the same area says it already.
+
+        Args:
+            page: the page's id - a subpage or a case; not an index.
+            text: the point, one or two sentences, e.g. "**Pay-rate cliff** - a sudden
+                fall in the revolving payment rate, not a slope".
+            section: the page's ## section to put it under - made if new; a case's
+                points go under "Key points" or "Patterns". Empty: the page's end.
+        """
+        return _dump(add_point(keeper, page, text, section))
+
+    @function_tool(name_override="update_point")
+    def _update_point(point: str, text: str) -> str:
+        """Sharpen or correct a point; it keeps its id and its counts.
+
+        Args:
+            point: its id, e.g. kp-0042.
+            text: its new text.
+        """
+        return _dump(update_point(keeper, point, text))
+
+    @function_tool(name_override="merge_points")
+    def _merge_points(into: str, points: list[str], text: str = "") -> str:
+        """Points that say one thing, made one: `into` keeps its id and takes the
+        others' counts; the others go.
+
+        Args:
+            into: the point kept, e.g. kp-0042.
+            points: the points merged into it.
+            text: its new text, if the merge changes it; empty = as it is.
+        """
+        return _dump(merge_points(keeper, into, points, text))
+
+    @function_tool(name_override="remove_point")
+    def _remove_point(point: str, reason: str) -> str:
+        """Remove a point the material shows wrong.
+
+        Args:
+            point: its id.
+            reason: one line on why.
+        """
+        return _dump(remove_point(keeper, point, reason))
+
+    tools = {"add_point": _add_point, "update_point": _update_point, "merge_points": _merge_points,
+             "remove_point": _remove_point,
+             "wiki_search": _wiki_search, "wiki_read": _wiki_read, "create_page": _create_page,
              "add_to_page": _add_to_page, "change_in_page": _change_in_page,
              "delete_from_page": _delete_from_page, "delete_page": _delete_page,
              "move_page": _move_page, "wiki_history": _wiki_history, "wiki_diff": _wiki_diff,

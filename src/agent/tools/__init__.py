@@ -54,7 +54,7 @@ TOOLSETS = {
     "l3": ("catalog", "scope", "sample_rows", "shots", "run_probe", "screen_request",
            "propose_new_data", "challenge_request", "report_findings"),
     # Before any of them: the ideas stage, which looks and answers with ideas.
-    "ideas": ("draw_theme", "engine", "wiki_search", "wiki_read", "catalog", "scope", "sample_rows", "shots", "run_probe"),
+    "ideas": ("draw_theme", "engine", "wiki_retrieve", "wiki_search", "wiki_read", "catalog", "scope", "sample_rows", "shots", "run_probe"),
 }
 END_TOOL = "report_findings"
 
@@ -93,6 +93,12 @@ class Idea(BaseModel):
     differs: str = Field(default="", description="when it reads like an earlier idea but is not "
                                                  "it: what it claims that the earlier one does "
                                                  "not. Empty otherwise")
+    sources: list[str] = Field(default_factory=list,
+                               description="the wiki's knowledge points this idea draws on, by "
+                                           "id (kp-0042) - from wiki_retrieve, wiki_read or a "
+                                           "drawn theme. Their counts follow the features "
+                                           "built from it: held up in evaluation, or failed. "
+                                           "Empty when it draws on none")
     beyond_scope: bool = Field(description="L3 only: true when the data lies outside every "
                                            "scope - external information, strategies applied "
                                            "(RLA), calling or contact history, ...; false "
@@ -313,6 +319,30 @@ def for_agent(session: Session, toolset: str | None = None) -> list[Any]:
 
         return _dump(engine_guide(name))
 
+    @function_tool(name_override="wiki_retrieve")
+    def _wiki_retrieve(engine: str, query: str) -> str:
+        """What the wiki knows for an idea engine: the query is routed within the
+        engine's reach - mechanism and contrastive in-domain (the home subdomain, its
+        cases, the lessons of earlier runs), analogy cross-domain (other domains and
+        their cases' summaries) - expanded with related words and searched; returns the
+        route and the best knowledge points and passages. Cite the points an idea draws
+        on in its sources.
+
+        Args:
+            engine: mechanism, contrastive, analogy, morphological or others.
+            query: what you are after, in words, e.g. "payments falling behind spend".
+        """
+        from agent import wiki
+        from agent.retrieve import retrieve
+
+        out = retrieve(query, engine, wiki.access_for(session.ws.cfg), session.ws.cfg, wiki.WIKI_DIR)
+        if out.get("ok"):
+            session.emit("wiki_retrieved", engine=engine, query=query, round=session.round + 1,
+                         offered=out["offered"], route=out["route"], keywords=out["keywords"],
+                         hits=[{k: h[k] for k in ("id", "kind", "page", "score", "helpful", "harmful", "text")}
+                               for h in out["hits"]], **({"note": out["note"]} if out.get("note") else {}))
+        return _dump(out)
+
     @function_tool(name_override="wiki_search")
     def _wiki_search(query: str, domain: str = "", kind: str = "") -> str:
         """Search the wiki - the domains, their pages and cases, the engines - by words;
@@ -343,7 +373,8 @@ def for_agent(session: Session, toolset: str | None = None) -> list[Any]:
 
         return _dump(read(page, access_for(session.ws.cfg)))
 
-    tools = {"draw_theme": _draw_theme, "engine": _engine, "wiki_search": _wiki_search,
+    tools = {"draw_theme": _draw_theme, "engine": _engine, "wiki_retrieve": _wiki_retrieve,
+             "wiki_search": _wiki_search,
              "wiki_read": _wiki_read, "catalog": _catalog, "scope": _scope, "sample_rows": _sample_rows, "shots": _shots,
              "run_probe": _run_probe,
              "propose_linkage": _propose_linkage, "define_aggregate": _define_aggregate,

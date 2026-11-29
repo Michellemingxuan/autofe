@@ -75,10 +75,19 @@ method with `engine` before you use it for the first time in a run.
 The wiki holds what is known beyond the data: the model's home subdomain - its
 pages and reviewed cases - what holds across its domain, and other domains
 (underwriting, customer_management, fraud, marketing) to borrow from.
-Search it (`wiki_search`) for the direction's words, read the pages that fit
-(`wiki_read`) and follow their links. A case is a pattern seen in customers,
-a starting point for `contrastive` and `mechanism`; another domain's page is
-a source for `analogy`. Name the page an idea draws on in its description.
+Its knowledge is kept as points (`kp-0042`), each with counts of how often
+features drawn from it held up (+) or failed (-) in evaluation.
+
+Retrieve by engine: `wiki_retrieve(engine, query)` looks where that engine
+should - `mechanism` and `contrastive` in-domain (the home subdomain, its cases,
+the lessons of earlier runs), `analogy` cross-domain (other domains and their
+cases' summaries) - and returns the best points and passages. Retrieve for each
+engine of the round, read the pages behind the best hits (`wiki_read`), and
+`wiki_search` for anything else. Put the points an idea draws on in its
+`sources`: their counts follow its features. Prefer points that held up; a point
+with many failures needs a new angle, not a repeat.
+The model's own `experiments/` pages reflect on its earlier runs and their
+evaluations: build on what held up on test, and do not repeat what failed.
 
 ## Practical: every idea must be buildable
 

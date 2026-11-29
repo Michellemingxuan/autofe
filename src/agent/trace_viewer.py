@@ -1,17 +1,19 @@
-"""A minimal viewer for the model-call trace (agent.llm_trace): plain HTML, no JS.
+"""The viewer of the model-call trace (agent.llm_trace) and of the wiki - plain
+HTML, read-only, a navigation panel on the left:
 
-Three pages, read-only over the SQLite file:
-
-    /                  the runs - direction, calls, tokens, when
-    /run/<run_id>      the run as one conversation: each brief once, then every
-                       message once, in order - on the left the user turns (the
-                       runner's messages), on the right the assistant's words and
-                       tool calls, each call followed by its tool result; a marker
-                       per model call
-    /prompt/<sha>      a brief (system prompt) in full
+    /trace                   the runs - direction, calls, tokens, when
+    /trace/run/<run_id>      the run as one conversation: each brief once, then every
+                             message once, in order - on the left the user turns (the
+                             runner's messages), on the right the assistant's words and
+                             tool calls, each call followed by its tool result; a
+                             marker per model call
+    /trace/prompt/<sha>      a brief (system prompt) in full
+    /wiki ...                the wiki's update records, each update, and ideation
+                             (agent.wiki_viewer)
 
     PYTHONPATH=src python -m agent.trace_viewer
-    PYTHONPATH=src python -m agent.trace_viewer --db outputs/agent/llm_traces.db --port 49020
+    PYTHONPATH=src python -m agent.trace_viewer --db outputs/agent/llm_traces.db --port 49020 \
+        -c configs/agent.yaml      (the config: for ideation, which calls the model)
 
 It needs nothing of the app: run it beside a live run, or on a copied file.
 """
@@ -26,44 +28,39 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
-from flask import Flask, abort
+from flask import Flask, abort, redirect
+
+from agent.viewer_shell import shell
 
 __all__ = ["create_viewer", "main"]
 
 _CSS = """
-body { font: 13px/1.45 -apple-system, 'Segoe UI', Helvetica, sans-serif; color: #1f2937; margin: 20px 28px; }
-a { color: #0b78d0; text-decoration: none; } a:hover { text-decoration: underline; }
-h1 { font-size: 18px; margin: 0 0 4px; } .sub { color: #6b7280; margin-bottom: 12px; }
-table { border-collapse: collapse; width: 100%; } th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid #eef0f3; vertical-align: top; }
-th { font-size: 11px; color: #6b7280; font-weight: 600; } td.n { text-align: right; font-variant-numeric: tabular-nums; }
-code { font: 11.5px ui-monospace, Menlo, monospace; background: #f1f5f9; padding: 1px 5px; border-radius: 4px; }
-pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 11.5px/1.45 ui-monospace, Menlo, monospace; margin: 4px 0 0; }
-details.more > summary { cursor: pointer; color: #0b78d0; font-size: 11px; }
-.bad { color: #dc2626; } .ok { color: #157f3b; font-weight: 600; } .no { color: #dc2626; font-weight: 600; } .na { color: #6b7280; }
-.step-k { font-size: 11px; color: #6b7280; margin-bottom: 4px; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 11.5px/1.5 var(--mono); margin: 4px 0 0; color: var(--ink2); }
+details.more > summary { cursor: pointer; color: var(--accent); font-size: 11.5px; }
+.bad { color: var(--r); } .ok { color: var(--g); font-weight: 600; } .no { color: var(--r); font-weight: 600; } .na { color: var(--muted); }
+.step-k { font-size: 11px; color: var(--muted); margin-bottom: 4px; }
 .say { white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0; }
-.idea { border-left: 3px solid #8b5cf6; background: #faf8ff; padding: 4px 8px; margin: 4px 0; font-size: 12px; }
-.idea ul { margin: 2px 0 0 16px; padding: 0; color: #4b5563; }
-.legend { font-size: 11px; color: #6b7280; margin: 6px 0 10px; }
-.conv { display: flex; flex-direction: column; }
-.turn { border-radius: 8px; padding: 7px 11px; margin: 5px 0; font-size: 12.5px; min-width: 0; }
-.turn .who { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: #4b5563; margin-bottom: 2px; }
+.idea { border-left: 3px solid var(--p); background: var(--pbg); padding: 6px 10px; margin: 4px 0; font-size: 12.5px; border-radius: 0 8px 8px 0; }
+.idea ul { margin: 2px 0 0 16px; padding: 0; color: var(--ink2); }
+.legend { font-size: 12px; color: var(--muted); margin: 0 0 14px; display: flex; gap: 18px; flex-wrap: wrap; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.stats { display: flex; gap: 10px; margin: 6px 0 18px; flex-wrap: wrap; }
+.stat { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px; }
+.stat b { display: block; font-size: 16px; } .stat span { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.conv { display: flex; flex-direction: column; gap: 6px; }
+.turn { border-radius: 12px; padding: 9px 13px; font-size: 13px; min-width: 0; background: var(--panel); border: 1px solid var(--line); }
+.turn .who { font-size: 10.5px; font-weight: 650; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin-bottom: 3px; }
 .turn details > summary { cursor: pointer; }
-.t-system { background: #f3f4f6; }
-.t-user { align-self: flex-start; width: min(76%, 1200px); background: #eef6fd; border-left: 3px solid #4fa9e8; }
-.t-assistant, .t-call, .t-result { align-self: flex-end; width: min(76%, 1200px); }
-.t-assistant { background: #f0faf3; border-right: 3px solid #34a853; }
-.t-call { background: #f6f3fe; border-right: 3px solid #8b5cf6; }
-.t-result { background: #fffaf0; border-right: 3px solid #f59e0b; width: min(72%, 1150px); }
-.divider { display: flex; align-items: center; gap: 8px; color: #9ca3af; font-size: 11px; margin: 14px 0 4px; }
-.divider::before, .divider::after { content: ""; flex: 1; border-top: 1px dashed #d1d5db; }
-@media (max-width: 900px) { .t-user, .t-assistant, .t-call, .t-result { width: 92%; } }
+.t-system { background: var(--soft); }
+.t-user { align-self: flex-start; width: min(78%, 1150px); border-left: 3px solid var(--b); }
+.t-assistant, .t-call, .t-result { align-self: flex-end; width: min(78%, 1150px); }
+.t-assistant { border-right: 3px solid var(--g); }
+.t-call { border-right: 3px solid var(--p); background: #fcfbff; }
+.t-result { border-right: 3px solid var(--a); background: #fffdf7; width: min(74%, 1100px); }
+.divider { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 11.5px; margin: 16px 0 4px; }
+.divider::before, .divider::after { content: ""; flex: 1; border-top: 1px dashed var(--line); }
+@media (max-width: 900px) { .t-user, .t-assistant, .t-call, .t-result { width: 94%; } }
 """
-
-
-def _page(title: str, body: str) -> str:
-    return (f"<!doctype html><html><head><meta charset='utf-8'><title>{escape(title)}</title>"
-            f"<style>{_CSS}</style></head><body>{body}</body></html>")
 
 
 def _when(ts: float | None) -> str:
@@ -283,7 +280,10 @@ def _direction(run_dir: Path | None, run_id: str) -> str:
     return ""
 
 
-def create_viewer(db: str | Path, run_dir: str | Path | None = None) -> Flask:
+def create_viewer(db: str | Path, run_dir: str | Path | None = None,
+                  wiki: str | Path | None = None, cfg: Any = None) -> Flask:
+    """The viewer: the model calls under /trace; with `wiki`, the wiki under /wiki
+    (agent.wiki_viewer) - one navigation panel on the left of both."""
     db = Path(db)
     runs_dir = Path(run_dir) if run_dir else db.parent
     app = Flask(__name__)
@@ -295,37 +295,73 @@ def create_viewer(db: str | Path, run_dir: str | Path | None = None) -> Flask:
         c.row_factory = sqlite3.Row
         return c
 
+    def latest(n: int = 14) -> list[str]:
+        if not db.exists():
+            return []
+        try:                                   # the runs - not the wiki's one-off calls
+            return [r[0] for r in conn().execute(
+                "SELECT run_id FROM llm_call WHERE run_id NOT LIKE 'wiki\\_%' ESCAPE '\\' "
+                "GROUP BY run_id ORDER BY MIN(started_at) DESC LIMIT ?", (n,))]
+        except sqlite3.Error:
+            return []
+
+    def page(title: str, body: str, active: str = "", run: str = "") -> str:
+        return shell(title, f"<style>{_CSS}</style>{body}", active, latest(), run)
+
+    if wiki is not None:
+        from agent.wiki_viewer import register
+
+        register(app, page, Path(wiki), runs_dir, cfg)
+
     @app.get("/")
+    def home():
+        return redirect("/trace")
+
+    @app.get("/run/<run_id>")                  # links made before /trace
+    def old_run(run_id: str):
+        return redirect(f"/trace/run/{run_id}")
+
+    @app.get("/trace")
     def index():
         rows = conn().execute(
             "SELECT run_id, COUNT(*) n, SUM(input_tokens) tin, SUM(output_tokens) tout, "
             "SUM(duration_ms) ms, MIN(started_at) first, MAX(started_at) last, "
             "MAX(tokens_estimated) est, SUM(outcome != 'ok') bad, GROUP_CONCAT(DISTINCT stage) stages "
             "FROM llm_call GROUP BY run_id ORDER BY first DESC").fetchall()
-        body = ["<h1>Model calls</h1>", f"<div class='sub'>{escape(str(db))} · {len(rows)} runs</div>",
-                "<table><tr><th>Run</th><th>Direction</th><th>Stages</th><th class='n'>Calls</th>"
-                "<th class='n'>Input tokens</th><th class='n'>Output tokens</th>"
-                "<th class='n'>In the model</th><th>Started</th></tr>"]
+        body = [f"<div class='head'><div><div class='eyebrow'>{escape(str(db))}</div><h1>Model calls</h1>"
+                f"<div class='muted'>{len(rows)} runs · every call to the model, by run</div></div>"
+                "<input class='search' placeholder='Search run, direction, stage…' "
+                "oninput=\"for(const r of document.querySelectorAll('tr.row'))r.style.display="
+                "r.textContent.toLowerCase().includes(this.value.toLowerCase())?'':'none'\"></div>",
+                "<div class='card'><table class='tbl'><thead><tr><th>Run</th><th>Direction</th><th>Stages</th>"
+                "<th class='n'>Calls</th><th class='n'>Input tokens</th><th class='n'>Output tokens</th>"
+                "<th class='n'>In the model</th><th>Started</th></tr></thead><tbody>"]
         for r in rows:
             bad = f" <span class='bad'>({r['bad']} unfinished)</span>" if r["bad"] else ""
+            stages = "".join(f"<span class='chip'>{escape(x)}</span>" for x in (r["stages"] or "").split(",") if x)
             body.append(
-                f"<tr><td><a href='/run/{escape(r['run_id'])}'><code>{escape(r['run_id'])}</code></a></td>"
-                f"<td>{escape(_direction(runs_dir, r['run_id'])[:90])}</td><td>{escape(r['stages'] or '')}</td>"
+                f"<tr class='row'><td><a class='mono' href='/trace/run/{escape(r['run_id'])}'>{escape(r['run_id'])}</a></td>"
+                f"<td>{escape(_direction(runs_dir, r['run_id'])[:90])}</td><td>{stages}</td>"
                 f"<td class='n'>{r['n']}{bad}</td><td class='n'>{_num(r['tin'])}</td>"
                 f"<td class='n'>{_num(r['tout'])}{' est.' if r['est'] else ''}</td>"
-                f"<td class='n'>{_secs(r['ms'])}</td><td>{_when(r['first'])}</td></tr>")
-        body.append("</table>")
-        return _page("Model calls", "".join(body))
+                f"<td class='n'>{_secs(r['ms'])}</td><td class='mono muted'>{_when(r['first'])}</td></tr>")
+        body.append("</tbody></table></div>")
+        return page("Model calls", "".join(body), "/trace")
 
     def _header(run_id: str, rows: list[Any]) -> list[str]:
         tin = sum(r["input_tokens"] or 0 for r in rows)
         tout = sum(r["output_tokens"] or 0 for r in rows)
-        return ["<a href='/'>← runs</a>", f"<h1><code>{escape(run_id)}</code></h1>",
-                f"<div class='sub'>{escape(_direction(runs_dir, run_id))}<br>{len(rows)} model calls · "
-                f"{tin:,} input · {tout:,} output tokens · "
-                f"{_secs(sum(r['duration_ms'] or 0 for r in rows))} in the model</div>"]
+        direction = _direction(runs_dir, run_id)
+        stats = [(len(rows), "model calls"), (f"{tin:,}", "input tokens"), (f"{tout:,}", "output tokens"),
+                 (_secs(sum(r["duration_ms"] or 0 for r in rows)), "in the model"),
+                 (_when(rows[0]["started_at"]), "started")]
+        return [f"<div class='eyebrow'><a href='/trace'>Model calls</a> / run</div>",
+                f"<h1 class='mono' style='font-size:19px'>{escape(run_id)}</h1>",
+                f"<div class='muted'>{escape(direction)}</div>" if direction else "",
+                "<div class='stats'>" + "".join(f"<div class='stat'><b>{v}</b><span>{k}</span></div>"
+                                                for v, k in stats) + "</div>"]
 
-    @app.get("/run/<run_id>")
+    @app.get("/trace/run/<run_id>")
     def conversation(run_id: str):
         c = conn()
         rows = c.execute("SELECT * FROM llm_call WHERE run_id = ? ORDER BY call", (run_id,)).fetchall()
@@ -333,22 +369,25 @@ def create_viewer(db: str | Path, run_dir: str | Path | None = None) -> Flask:
             abort(404, f"no calls for {run_id}")
         prompts = {r["sha"]: r["text"] for r in c.execute("SELECT sha, text FROM prompts")}
         body = _header(run_id, rows)
-        body.append("<div class='legend'>left: the <b>Runner</b> - the code driving the run, writing "
-                    "user messages (your direction is the first) · right: the <b>LLM model</b> - its "
-                    "assistant messages, words and tool calls - and each <b>Tool</b> it called, run by "
-                    "the runner, whose result goes back to the model as a message of its own</div>")
+        body.append("<div class='legend'><span><i style='background:var(--b)'></i><b>Runner</b> - the code "
+                    "driving the run, writing the user messages (your direction is the first)</span>"
+                    "<span><i style='background:var(--g)'></i><b>LLM model</b> - its words</span>"
+                    "<span><i style='background:var(--p)'></i>its <b>tool calls</b></span>"
+                    "<span><i style='background:var(--a)'></i>each <b>tool result</b>, run by the runner "
+                    "and sent back to the model</span></div>")
         body.append(_conversation(rows, prompts, _tool_results(runs_dir, run_id)))
-        return _page(run_id, "".join(body))
+        return page(run_id, "".join(body), "/trace", run_id)
 
-    @app.get("/prompt/<sha>")
+    @app.get("/trace/prompt/<sha>")
     def prompt(sha: str):
         row = conn().execute("SELECT text FROM prompts WHERE sha = ?", (sha,)).fetchone()
         if not row:
             abort(404, f"no prompt {sha}")
-        return _page(f"prompt {sha}", f"<a href='javascript:history.back()'>← back</a>"
-                                      f"<h1>Instructions <code>{escape(sha)}</code></h1>"
-                                      f"<div class='sub'>{len(row['text']):,} chars</div>"
-                                      f"<pre>{escape(row['text'])}</pre>")
+        return page(f"prompt {sha}", f"<div class='eyebrow'><a href='javascript:history.back()'>← back</a></div>"
+                                     f"<h1>Instructions <code>{escape(sha)}</code></h1>"
+                                     f"<div class='sub'>{len(row['text']):,} chars</div>"
+                                     f"<div class='card' style='padding:14px 18px'><pre>{escape(row['text'])}</pre></div>",
+                    "/trace")
 
     return app
 
@@ -359,11 +398,19 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--db", default="outputs/agent/llm_traces.db")
     parser.add_argument("--runs", default=None, help="the run folder, for directions; "
                                                      "default: beside the trace file")
+    parser.add_argument("--wiki", default="wiki", help="the wiki, for its pages; '' for none")
     parser.add_argument("--port", type=int, default=49020)
     parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("-c", "--config", default=None, help="the config, for ideation's model calls")
     args = parser.parse_args(argv)
-    print(f"trace viewer on http://{args.host}:{args.port}  ({args.db})")
-    create_viewer(args.db, args.runs).run(host=args.host, port=args.port, debug=False)
+    cfg = None
+    if args.config:
+        from agent import at_project_root
+        from validation.config import load_config
+
+        cfg = load_config(at_project_root(args.config))
+    print(f"viewer on http://{args.host}:{args.port}/trace and /wiki  ({args.db})")
+    create_viewer(args.db, args.runs, args.wiki or None, cfg).run(host=args.host, port=args.port, debug=False)
 
 
 if __name__ == "__main__":

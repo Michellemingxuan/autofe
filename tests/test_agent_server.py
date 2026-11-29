@@ -101,6 +101,24 @@ def scripted(session):
     report_findings(session, "scripted")
 
 
+def experiments_in(wiki: Path):
+    """The real experiment pages, in a wiki of the test's, with a stand-in for the
+    model's reflection: a first one, then a revision."""
+    from agent import experiments
+
+    def reflect(prompt: str):
+        revised = "The page as it is now" in prompt
+        return experiments.Reflection(
+            title="Income and payments", summary="revised" if revised else "first",
+            helped="* revised" if revised else "* first", did_not="* -", why="* -", next="* more")
+
+    def write(ws, kind, what):
+        return (experiments.after_run(ws, what, reflect, wiki) if kind == "run"
+                else experiments.after_evaluation(ws, what, reflect, wiki))
+
+    return write
+
+
 @pytest.fixture(scope="module")
 def env(tmp_path_factory):
     from agent.server import create_app
@@ -113,7 +131,8 @@ def env(tmp_path_factory):
     payload["analysis"] = {"shap": {"enabled": True, "sample_size": 500}}
     path = root.parent / "cfg.yaml"
     path.write_text(yaml.safe_dump(payload))
-    app = create_app(str(path), run_session=scripted, make_themes=fake_themes)
+    app = create_app(str(path), run_session=scripted, make_themes=fake_themes,
+                     write_experiments=experiments_in(root.parent / "wiki"))
     return app.test_client(), root, Path(payload["agent"]["run_dir"])
 
 
@@ -296,6 +315,25 @@ def test_direction_then_evaluation_then_deletes(env):
     assert detail["columns"] == ["income_to_limit", "n_payments"] and len(detail["timelines"]) == 24
     [listed] = [e for e in client.get("/api/inferences").get_json() if e["eval_id"] == ev]
     assert listed["status"] == "done" and set(listed["sooner"]) == set(detail["done"]["summaries"])
+    # The run's experiment page in the wiki: written when the run ended, then revised
+    # with the evaluation - its verdicts and gains, and the inference.
+    from agent.wiki import Access, git, read
+
+    wiki = runs.parent / "wiki"
+    page = wiki / "experiments" / "synthetic_agent" / f"{run}.md"
+    deadline = time.time() + 60
+    while time.time() < deadline and f"### Evaluation {ev}" not in (page.read_text() if page.exists() else ""):
+        time.sleep(0.2)
+    text = page.read_text()
+    assert f"### Evaluation {ev}" in text and "summary: revised" in text
+    assert "`income_to_limit`" in text and "Inference on the target cases" in text
+    assert "| `both` (" in text                                     # its combination too
+    log = git(wiki, "log", "--format=%s").splitlines()
+    assert log[0].startswith(f"Experiment {run}, evaluated in {ev}") and f"Experiment {run}: first" in log
+    pid = f"experiments/synthetic_agent/{run}"
+    assert read(pid, Access(model="synthetic_agent"), wiki)["ok"]
+    assert not read(pid, Access(model="another_model"), wiki)["ok"]   # its model's alone
+
     # Deleted, it can be scored again from the page.
     assert client.delete(f"/api/inferences/{ev}").status_code == 200
     assert [e["status"] for e in client.get("/api/inferences").get_json() if e["eval_id"] == ev] == ["none"]

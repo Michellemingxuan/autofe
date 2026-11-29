@@ -319,9 +319,14 @@ def _wiki(session: Session) -> str:
 The wiki - what is known beyond the data: four domains (underwriting,
 customer_management, fraud, marketing), each with subdomains - one use case each,
 with its pages and reviewed cases. This model's home is `{access.home or 'not set'}`.{closed}
-`wiki_search` finds pages by their words, `wiki_read` gives one in full with the
-pages it links to. Read what fits the direction before you write a round; an idea
-drawn from a page names it in its description (`domains/customer_management/cdss_us_sbs/bust_out`).
+`wiki_retrieve(engine, query)` finds what an engine can use - mechanism in-domain,
+analogy cross-domain - as knowledge points (`kp-0042`, with how often features
+from them held up or failed); `wiki_search` finds pages by their words, `wiki_read`
+gives one in full. Retrieve before you write a round, and list the points an idea
+draws on in its `sources`.
+This model's `experiments/` pages say what its earlier runs taught - what held up
+in evaluation, what did not, and what to try next: read them before repeating a
+direction.
 Pages you may read:
 {listed}
 """

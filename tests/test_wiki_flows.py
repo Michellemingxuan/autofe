@@ -1,0 +1,373 @@
+"""The wiki's three flows, end to end, with stand-ins for the model calls - each one
+the wiki updates also read back as the viewer shows them (/wiki in the trace viewer):
+
+1. raw -> wiki         a developer's tagged raw file -> the keeper's deltas -> points
+                       with ids, a case, one commit
+2. results -> wiki     an evaluation -> the points behind its features counted, the
+                       run's experiment page revised, the model's lessons curated
+3. query -> hits       a query and an engine -> its reach -> the routing -> the hits,
+                       recorded in the run
+"""
+
+from __future__ import annotations
+
+import html
+import json
+import re
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+HOME = "customer_management/cards"
+MODEL = "cards_model"
+
+
+def _page(root: Path, pid: str, title: str, body: str, summary: str = "s") -> None:
+    path = root / f"{pid}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"---\ntitle: {title}\nsummary: {summary}\n---\n# {title}\n\n{body}\n")
+
+
+@pytest.fixture
+def wiki(tmp_path):
+    """A seeded wiki: the home subdomain with a page of points and a case, a fraud
+    subdomain with a page of points."""
+    from agent.wiki import ensure_wiki
+
+    root = tmp_path / "wiki"
+    root.mkdir()
+    _page(root, f"domains/{HOME}/index", "Cards", "The cards book. See [[signals]].", "Card accounts.")
+    _page(root, f"domains/{HOME}/signals", "Signals", "## Payments\n\n"
+          "- [kp-0001] **Pay-rate cliff** - a sudden fall in the revolving payment rate.\n"
+          "- [kp-0002] (+2/-0) **Minimum-pay slide** - payments slide from full to the minimum.\n"
+          "- [kp-0003] (+0/-3) **Minimum-pay share** - the share of months paid at the minimum.\n"
+          "- [kp-0004] **Cash advance burst** - cash drawn on the card in quick succession.")
+    _page(root, "domains/fraud/takeover/index", "Account takeover", "Who takes an account over.")
+    _page(root, "domains/fraud/takeover/signals", "Takeover signals", "## Signs\n\n"
+          "- [kp-0005] **Contact details changed** - a new phone or email just before spend.\n"
+          "- [kp-0006] **Dormant then maxed** - a quiet account maxed out in days.")
+    ensure_wiki(root)
+    return root
+
+
+# ------------------------------------------------------------- 1. raw -> wiki
+RAW = """---
+source: collections team, case reviews Q3
+---
+## KB [customer_management/cards]
+- Cash advances taken week after week, each larger than the last.
+- A sudden fall in the revolving payment rate - a cliff, not a slope.
+
+## KB [fraud]
+- Contact details changed days before the first large spend.
+
+## Case C-9 [customer_management/cards]
+A customer slid to minimum payments, then drew cash advances weekly.
+"""
+
+
+def test_a_tagged_raw_file_becomes_points_and_a_case_in_one_commit(wiki):
+    from agent.points import points
+    from agent.tools.wiki_tools import create_page, finish, update_point
+    from agent.tools.wiki_tools.kb import add_point
+    from agent.wiki import git
+    from agent.wiki_ingest import CasesSummary, ingest
+    from agent.wiki_viewer import commits
+
+    (wiki / "raw" / "q3_reviews.md").write_text(RAW)
+    seen = {}
+
+    def keep(k, prompt):
+        # The keeper is told each item and its tags.
+        seen["prompt"] = prompt
+        assert "source: collections team" in prompt and "4 item(s)" not in prompt
+        assert "Item 1: KB - tagged customer_management/cards" in prompt
+        assert "Item 3: case C-9 - tagged customer_management/cards" in prompt
+        # A new point gets the next id; one the wiki has already is refused, with its id.
+        seen["new"] = add_point(k, f"domains/{HOME}/signals", "Cash advances taken week after "
+                                "week, each larger than the last.", "Payments")
+        seen["twin"] = add_point(k, f"domains/{HOME}/signals",
+                                 "A sudden fall in the revolving payment rate: a cliff.", "Payments")
+        update_point(k, seen["twin"]["like"], "**Pay-rate cliff** - a sudden fall in the revolving "
+                                              "payment rate: a cliff, not a slope.")
+        # finish is refused while a tagged item has no edit in its tagged area.
+        seen["early"] = finish(k, "too soon")
+        create_page(k, "domains/fraud/contact_changes", "Contact changes",
+                    "Changed details before spend.",
+                    "# Contact changes\n\n- Contact details changed days before the first large spend.")
+        create_page(k, f"domains/{HOME}/cases/C-9", "Minimum then cash", "A slide, then cash.",
+                    "# Minimum then cash\n\n## Key points\n\n- Slid to the minimum, then drew cash.\n\n"
+                    "## Findings\n\nMinimum payments for four months; weekly cash advances.\n\n"
+                    "## Patterns\n\n- **Cash after the slide** - cash advances follow a minimum-pay slide.")
+        finish(k, "Q3 reviews: cash advance escalation, a takeover sign, case C-9")
+
+    done = ingest(None, wiki, keep, lambda d, c, cs: CasesSummary(summary="s", body="# What they teach\n\n* x"))
+    assert "error" not in done[0], done[0]
+    assert seen["new"]["ok"] and seen["new"]["point"] == "kp-0007"
+    assert not seen["twin"]["ok"] and seen["twin"]["like"] == "kp-0001"
+    assert "item 2 (kb tagged fraud)" in seen["early"]["error"]
+
+    now = points(wiki)
+    assert "\n# Signals\n" in (wiki / f"domains/{HOME}/signals.md").read_text()   # its heading kept
+    assert now["kp-0001"].text.endswith("a cliff, not a slope.")       # updated in place, same id
+    assert now["kp-0007"].page == f"domains/{HOME}/signals" and now["kp-0007"].section == "Payments"
+    assert now["kp-0008"].area == "fraud"                              # its bullet made a point
+    case_points = [p for p in now.values() if p.page == f"domains/{HOME}/cases/C-9"]
+    assert [p.section for p in case_points] == ["Key points", "Patterns"]   # Findings stay facts
+
+    # One commit for the raw file, its source in the trailer - as the viewer lists it.
+    [last] = commits(wiki)[:1]
+    assert last["kind"] == "raw" and last["source"] == "q3_reviews.md"
+    assert last["subject"].startswith("Q3 reviews")
+    assert git(wiki, "status", "--porcelain") == ""
+
+    from agent.trace_viewer import create_viewer
+
+    viewer = create_viewer(wiki / "none.db", wiki.parent / "runs", wiki).test_client()
+    page = viewer.get(f"/wiki/commit/{last['rev']}").get_data(as_text=True)
+    # The update as a figure: the raw file's items on the left, with their tags; a card
+    # per page it changed on the right; a line from each item to each page, labelled
+    # with the keeper's operation - and the full diff below.
+    assert "Raw material · wiki/raw/q3_reviews.md" in page and "collections team" in page
+    assert "<span class='badge t-a'>CASE · C-9</span>" in page and "KB_POINT · fraud" in page
+    edges = json.loads(html.unescape(re.search(r"data-edges='([^']*)'", page).group(1)))
+    cards = re.findall(r"<div class='pg[^']*' data-j='(\d+)'>.*?<span class='path'>([^<]+)</span>", page)
+    path = {int(j): p for j, p in cards}
+    labels = {(e["s"], path[e["d"]], e["label"]) for e in edges}
+    assert any(p_.endswith("cards/cases/C-9.md") and l_ == "+ create_page" for _, p_, l_ in labels)
+    assert any(p_ == "fraud/contact_changes.md" for _, p_, _ in labels)
+    assert any(l_ == "+ add_point" or l_ == "✎ update_point" for _, _, l_ in labels)
+    assert "<div class='ln a'>+ kp-0007 · Cash advances" in page                     # the card shows the new point
+    assert re.search(r"<tr class='a'><td class='n'></td><td class='n'>\d+</td><td class='c'>\+- \[kp-0007\]", page)
+    assert "<h1>Ingested raw/q3_reviews.md" in page and "The keeper's message:</b> Q3 reviews" in page
+    records = viewer.get("/wiki").get_data(as_text=True)
+    assert "Wiki Update Records" in records and "<span class='badge t-g'>Committed</span>" in records
+    assert f"href='/wiki/commit/{last['rev']}'" in records and "raw/q3_reviews.md" in records
+
+
+# --------------------------------------------------------- 2. results -> wiki
+def _run(runs: Path, run_id: str, features: list[tuple[str, str, list[str]]]) -> None:
+    """A finished discovery run: its ideas (with the points they cite) and its features."""
+    folder = runs / run_id
+    folder.mkdir(parents=True)
+    (folder / "events.jsonl").write_text(
+        json.dumps({"seq": 1, "event": "run_started", "ts": 1.7e9, "direction": "payments",
+                    "K": 2, "params": {"model": "m", "levels": ["L1"]}}) + "\n"
+        + json.dumps({"seq": 2, "event": "run_done", "summary": "done", "stopped_because": ""}) + "\n")
+    (folder / "ideas.json").write_text(json.dumps(
+        [{"name": idea, "title": idea.replace("_", " "), "engine": "mechanism", "sources": cited}
+         for _, idea, cited in features]))
+    (folder / "ledger.json").write_text(json.dumps(
+        [{"name": name, "idea": idea, "level": "L1", "delta": 0.01, "verified": True}
+         for name, idea, _ in features]))
+    (folder / "process.md").write_text("# Process\n\nTwo features kept.")
+
+
+def _evaluation(runs: Path, eval_id: str, run_id: str, verdicts: dict[str, str]):
+    folder = runs / "evaluations" / eval_id
+    folder.mkdir(parents=True)
+    (folder / "events.jsonl").write_text(
+        json.dumps({"seq": 1, "event": "eval_started", "features": [
+            {"run_id": run_id, "column": n} for n in verdicts]}) + "\n"
+        + json.dumps({"seq": 2, "event": "eval_done"}) + "\n")
+    return [{"eval_id": eval_id, "evaluated": 1.7e9, "variant": f"loi__{n}", "kind": "feature",
+             "name": n, "members": [], "member_keys": [], "run_id": run_id, "verdict": v,
+             "reason": "" if v == "PASS" else "gain below the gate", "gini_gain": 0.02 if v == "PASS" else -0.001,
+             "capture_gain": {"top10": 0.01}, "shap": [{"feature": n, "rank": 3, "of": 40}]}
+            for n, v in verdicts.items()]
+
+
+def test_an_evaluation_counts_the_points_behind_its_features_and_curates_lessons(wiki, tmp_path,
+                                                                                 monkeypatch):
+    from agent import evaluate, experiments
+    from agent.points import points
+
+    runs = tmp_path / "runs"
+    run = "20261101_100000_aaaa"
+    _run(runs, run, [("pay_cliff_3m", "pay_rate_cliff", ["kp-0001", "kp-0002"]),
+                     ("min_share_6m", "minimum_pay_share", ["kp-0003"])])
+    rows = _evaluation(runs, "ev1", run, {"pay_cliff_3m": "PASS", "min_share_6m": "FAIL"})
+    monkeypatch.setattr(evaluate, "evaluation_results", lambda ws: rows)
+    ws = SimpleNamespace(cfg=SimpleNamespace(run=SimpleNamespace(name=MODEL),
+                                             agent=SimpleNamespace(run_dir=str(runs))))
+    prompts = []
+
+    def reflect(prompt):
+        prompts.append(prompt)
+        lessons = []
+        if "The model's lessons" in prompt:
+            lessons = [experiments.Lesson(op="add", text="Payment-rate cliffs held up on test; "
+                                                         "shares of minimum-pay months did not."),
+                       experiments.Lesson(op="add", text="Payment-rate cliffs held up on test, "
+                                                         "shares of minimum-pay months did not")]
+        return experiments.Reflection(title="Payment cliffs", summary="cliffs held up",
+                                      helped="* the cliff", did_not="* the share", why="* -",
+                                      next="* more cliffs", lessons=lessons)
+
+    out = experiments.after_evaluation(ws, "ev1", reflect, wiki)
+    # The verdicts follow the ideas to the points they cite.
+    now = points(wiki)
+    assert (now["kp-0001"].helpful, now["kp-0001"].harmful) == (1, 0)
+    assert (now["kp-0002"].helpful, now["kp-0002"].harmful) == (3, 0)
+    assert (now["kp-0003"].helpful, now["kp-0003"].harmful) == (0, 4)
+    assert out[0]["counted"][0].startswith("`pay_cliff_3m` PASS (idea pay_rate_cliff): +1 helpful")
+    # The run's page, written then revised with the evaluation; the reflection saw the facts.
+    page = (wiki / f"experiments/{MODEL}/{run}.md").read_text()
+    assert "### Evaluation ev1" in page and "| `min_share_6m` | FAIL |" in page
+    assert "The page as it is now" in prompts[-1] and "(none yet)" in prompts[-1]
+    # Lessons: deltas merged by code - the second said the first again, and was left out.
+    lessons = [p for p in now.values() if p.page == f"experiments/{MODEL}/lessons"]
+    assert len(lessons) == 1 and lessons[0].text.startswith("Payment-rate cliffs held up")
+    assert any("left out" in line for line in out[0]["lessons"])
+    # Counted once: the same evaluation again changes no count.
+    experiments.after_evaluation(ws, "ev1", reflect, wiki)
+    assert points(wiki)["kp-0002"].helpful == 3
+
+    from agent.trace_viewer import create_viewer
+    from agent.wiki_viewer import commits
+
+    ev_commit = [c for c in commits(wiki) if c["kind"] == "eval"][-1]     # the first, not the repeat
+    assert ev_commit["source"] == "ev1"
+    viewer = create_viewer(wiki / "none.db", runs, wiki).test_client()
+    shown = viewer.get(f"/wiki/commit/{ev_commit['rev']}").get_data(as_text=True)
+    assert "<td class='c'>+- [kp-0003] (+0/-4)" in shown              # counted, in the diff
+    assert f"experiments/{MODEL}/lessons.md" in shown                 # the lesson
+    assert "Evaluation ev1 of run" in shown and "FAIL · feature" in shown and "it cited kp-0003" in shown
+    edges = json.loads(html.unescape(re.search(r"data-edges='([^']*)'", shown).group(1)))
+    assert {"+1 harmful", "+ lessons"} <= {e["label"] for e in edges}
+    assert "<span class='badge t-b'>Counts updated</span>" in shown
+    assert "<span class='badge t-p'>Evaluation</span>" in viewer.get("/wiki").get_data(as_text=True)
+
+
+# --------------------------------------------------------- 3. query -> ideas
+def _access():
+    from agent.wiki import Access
+
+    return Access(home=HOME, model=MODEL)
+
+
+def test_each_engine_has_its_reach_and_the_routing_narrows_and_expands_it(wiki):
+    from agent.retrieve import Route, RouteArea, reach, retrieve
+    from agent.wiki import pages
+
+    (wiki / f"experiments/{MODEL}").mkdir(parents=True)
+    _page(wiki, f"experiments/{MODEL}/lessons", "Lessons", "- [kp-0009] Payment cliffs held up.")
+    all_pages = pages(wiki)
+    areas = {e: [a["area"] for a in reach(e, _access(), all_pages)] for e in
+             ("mechanism", "contrastive", "analogy", "morphological", "others")}
+    assert areas["mechanism"] == [HOME, "customer_management", f"experiments/{MODEL}"]   # in-domain
+    assert areas["contrastive"] == [HOME, f"experiments/{MODEL}"]
+    assert set(areas["analogy"]) == {"fraud", "fraud/takeover", "marketing", "underwriting"}  # cross
+    assert HOME not in areas["analogy"]
+
+    asked = []
+
+    def router(prompt, cfg):
+        asked.append(prompt)
+        return Route(areas=[RouteArea(area="fraud/takeover", why="dormancy then a burst"),
+                            RouteArea(area=HOME, why="not in analogy's reach - dropped")],
+                     keywords=["dormant", "maxed out"])
+
+    out = retrieve("an account that wakes and spends all at once", "analogy", _access(), None, wiki,
+                   router=router)
+    assert "Query: an account that wakes" in asked[0] and "* fraud/takeover - Account takeover" in asked[0]
+    assert [r["area"] for r in out["route"]] == ["fraud/takeover"]          # the reach holds
+    assert out["keywords"] == ["dormant", "maxed out"]
+    # The expansion finds what the query's own words would not.
+    assert out["hits"][0]["id"] == "kp-0006" and out["hits"][0]["area"] == "fraud/takeover"
+
+
+def test_counts_weigh_the_hits_and_a_failed_routing_still_searches(wiki):
+    from agent.retrieve import Route, retrieve
+
+    out = retrieve("minimum payments slide share", "mechanism", _access(), None, wiki,
+                   router=lambda prompt, cfg: Route(areas=[], keywords=[]))
+    ids = [h["id"] for h in out["hits"]]
+    assert ids.index("kp-0002") < ids.index("kp-0003")      # held up twice, against failed three times
+
+    def broken(prompt, cfg):
+        raise TimeoutError("no model")
+
+    out = retrieve("cash advance burst", "mechanism", _access(), None, wiki, router=broken)
+    assert out["ok"] and "routing failed" in out["note"] and out["hits"][0]["id"] == "kp-0004"
+
+
+def test_the_retrieve_tool_records_the_path_in_the_run(wiki, monkeypatch):
+    import asyncio
+
+    from agent import retrieve as retrieval
+    from agent import wiki as wiki_module
+    from agent.tools import for_agent
+
+    monkeypatch.setattr(wiki_module, "WIKI_DIR", wiki)
+    monkeypatch.setattr(retrieval, "ROUTER", lambda prompt, cfg: retrieval.Route(
+        areas=[retrieval.RouteArea(area=HOME, why="payments")], keywords=["revolving"]))
+    events = []
+    cfg = SimpleNamespace(run=SimpleNamespace(name=MODEL),
+                          agent=SimpleNamespace(wiki=SimpleNamespace(domain=HOME, cross_domain_cases="summary")))
+    session = SimpleNamespace(ws=SimpleNamespace(cfg=cfg), round=0, kind="direction", l3_only=False,
+                              explore=False, emit=lambda event, **kw: events.append({"event": event, **kw}))
+    tool = next(t for t in for_agent(session, "ideas") if t.name == "wiki_retrieve")
+    out = json.loads(asyncio.run(tool.on_invoke_tool(None, json.dumps(
+        {"engine": "mechanism", "query": "payment rate falling"}))))
+    assert out["ok"] and out["hits"][0]["id"] == "kp-0001"
+    [event] = events
+    assert event["event"] == "wiki_retrieved" and event["round"] == 1
+    assert event["route"] == [{"area": HOME, "why": "payments"}] and event["keywords"] == ["revolving"]
+
+
+def test_ideation_runs_the_engine_the_routing_the_search_and_the_reasoning(wiki, tmp_path, monkeypatch):
+    """/wiki/ideate: a query and an engine -> the reach, the routing, the hits -> the
+    model's ideas, each citing the points it stands on (none it was not shown)."""
+    from agent import retrieve as r
+    from agent.trace_viewer import create_viewer
+
+    monkeypatch.setattr(r, "ROUTER", lambda prompt, cfg: r.Route(
+        areas=[r.RouteArea(area=HOME, why="payments")], keywords=["minimum"]))
+    asked = []
+
+    def proposer(prompt, cfg):
+        asked.append(prompt)
+        return r.Proposals(ideas=[r.Proposal(name="min_pay_run", title="Months at the minimum",
+                                             reasoning="kp-0002 says the slide comes first.",
+                                             summary="Customers paying the minimum for months.",
+                                             sources=["kp-0002", "kp-9999"])])
+
+    monkeypatch.setattr(r, "PROPOSER", proposer)
+    cfg = SimpleNamespace(run=SimpleNamespace(name=MODEL),
+                          agent=SimpleNamespace(wiki=SimpleNamespace(domain=HOME, cross_domain_cases="summary"),
+                                                llm=SimpleNamespace(model="stand-in")))
+    client = create_viewer(tmp_path / "none.db", tmp_path / "runs", wiki, cfg).test_client()
+    page = client.get("/wiki/ideate").get_data(as_text=True)
+    assert "Ideation" in page and "In-domain simulation" in page and f">{HOME}</option>" in page
+    got = client.post("/wiki/api/retrieve", json={"engine": "mechanism", "query": "minimum payments"}).get_json()
+    assert got["ok"] and [a["area"] for a in got["route"]] == [HOME] and got["keywords"] == ["minimum"]
+    assert got["hits"] and got["hits"][0]["id"].startswith("kp-")
+    made = client.post("/wiki/api/propose", json={"engine": "mechanism", "query": "minimum payments",
+                                                  "hits": got["hits"]}).get_json()
+    assert made["ok"] and made["ideas"][0]["reasoning"].startswith("kp-0002")
+    assert made["ideas"][0]["sources"] == ["kp-0002"]                  # a point it was not shown: dropped
+    assert "kp-0002" in asked[0] and "`mechanism` engine" in asked[0]   # the hits and the engine, asked
+
+
+def test_ideas_name_what_they_stand_on_by_short_refs():
+    """The model sees each hit by a short ref - a point's id, a passage T1, T2 - and
+    the ideas come back with the hits' ids; the count asked for is passed on."""
+    from agent import retrieve as r
+
+    hits = [{"id": "kp-0002", "kind": "point", "page": "p", "text": "a point", "helpful": 1, "harmful": 0},
+            {"id": "domains/x/cases/summary#3", "kind": "text", "page": "domains/x/cases/summary",
+             "text": "a passage"}]
+    asked = []
+
+    def proposer(prompt, cfg):
+        asked.append(prompt)
+        return r.Proposals(ideas=[r.Proposal(name="a", title="A", summary="s",
+                                             reasoning="From [T1] and [kp-0002].",
+                                             sources=["[T1]", "kp-0002", "T9"])])
+
+    out = r.propose("q", "mechanism", hits, None, n=4, proposer=proposer)
+    assert "* [T1] (domains/x/cases/summary): a passage" in asked[0] and "Propose 4 feature ideas" in asked[0]
+    assert out["ideas"][0]["sources"] == ["domains/x/cases/summary#3", "kp-0002"]     # T9: not a hit
+    assert out["refs"] == {"kp-0002": "kp-0002", "domains/x/cases/summary#3": "T1"}

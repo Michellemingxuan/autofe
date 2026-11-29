@@ -7,6 +7,8 @@ import re
 from typing import Any
 
 from agent.tools.wiki_tools.keeper import Keeper, one_line
+from agent.points import parse, points, similar, to_points
+from agent.tools.wiki_tools.kb import within_area
 from agent.wiki import _kind, _resolve, pages, within
 
 __all__ = ["create_page", "add_to_page", "change_in_page", "delete_from_page", "delete_page",
@@ -38,7 +40,20 @@ def create_page(keeper: Keeper, page: str, title: str, summary: str, body: str) 
     if keeper.path(pid).exists():
         return {"ok": False, "error": f"{pid} exists - read it and edit it"}
     head = f"---\ntitle: {one_line(title)}\nsummary: {one_line(summary)}\n---\n"
-    return keeper.save(pid, head + body.strip(), "created")
+    # Its bullets are knowledge points: each one new to its area, each given an id.
+    kind = _kind(tuple(pid.split("/")))[0]
+    start = int(keeper.new_point_id().split("-")[1])
+    body, new = to_points(pid, kind, body.strip(), start)
+    area = _kind(tuple(pid.split("/")))[1] or ""
+    ours = parse(pid, kind, area, body)
+    known = [p for p in points(keeper.root).values() if p.area and within_area(p.area, area)]
+    twins = [(p, t) for p in ours if (t := similar(p.text, known))]
+    if twins:
+        return {"ok": False, "error": "some points are in the wiki already - leave them out, "
+                                      "or update those: " + "; ".join(
+                                          f"\"{p.text[:80]}\" is {t.id} on {t.page}" for p, t in twins)}
+    out = keeper.save(pid, head + body, "created", points_ok=True)
+    return {**out, "points": new} if out.get("ok") and new else out
 
 
 def add_to_page(keeper: Keeper, page: str, text: str, after: str = "") -> dict[str, Any]:

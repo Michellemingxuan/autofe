@@ -29,7 +29,6 @@ The server runs it in the background when it starts and when a run starts:
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import re
@@ -41,7 +40,7 @@ from pydantic import BaseModel, Field
 
 from agent.tools.wiki_tools import END_TOOL, Keeper, for_keeper
 from agent.tools.wiki_tools.keeper import one_line
-from agent.wiki import (WIKI_DIR, Access, _resolve, ensure_wiki, frontmatter, git, index, pages,
+from agent.wiki import (WIKI_DIR, WRITE_LOCK, Access, _resolve, ensure_wiki, frontmatter, git, index, pages,
                         search, sections)
 
 __all__ = ["CasesSummary", "pending", "ingest"]
@@ -60,8 +59,23 @@ class CasesSummary(BaseModel):
 
 
 KEEP = """You keep a wiki of domain knowledge that an agent reads when it invents
-features for default models. Users add material in raw/; you fold it into the
-pages. Nobody else edits them, and every change you make is versioned.
+features for default models. Developers add material in raw/ - knowledge points and
+reviewed cases, each item tagged with the domain or subdomain it belongs to; you
+fold it into the pages. Nobody else edits them, and every change is versioned.
+
+Knowledge is kept as points: one bullet each, with an id the harness gives it and
+counts of how often features drawn from it held up or failed in evaluation -
+"- [kp-0042] (+2/-1) **Revolving pay-rate collapse** - a sudden fall in the pay
+rate". Change points only with the point tools, as small deltas - never rewrite
+a page to restate them:
+* add_point - a point no page has; one like it in the same area is refused, with
+  its id: update that one instead, or merge the two
+* update_point - sharpen or correct one, keeping its id and counts
+* merge_points - points that say one thing, made one (their counts summed)
+* remove_point - one the material shows wrong; a point evaluations found harmful
+  (many - counts, few +) is a candidate to correct or remove
+Prose - an overview, a page's introduction, a case's Findings - is edited as text
+(add_to_page, change_in_page, delete_from_page). Index pages hold no points.
 
 Pages, by id (the path without .md). There are four domains - underwriting,
 customer_management, fraud and marketing - and each has subdomains: one use case
@@ -109,7 +123,11 @@ How to work:
 6. Link pages with [[id]] - a domain's or subdomain's name alone links its index -
    and link a new subpage from its subdomain's index.
 7. Write plainly and briefly, for an analyst: what the material teaches, not a copy.
-8. finish with a commit message: one line on what changed and why.
+8. Honour the tags: each tagged item goes in its tagged domain or subdomain (make
+   the subdomain, with its index, if it is new). finish refuses while a tagged
+   item has no edit in its area - unless you give a reason for it in skipped
+   ("2: kp-0012 says it already").
+9. finish with a commit message: one line on what changed and why.
 """
 
 SUMMARISE = """You keep the page that says what the cases of `{domain}` teach
@@ -157,9 +175,9 @@ def pending(root: Path = WIKI_DIR) -> list[Path]:
 
 def _run_keeper(cfg: Any, keeper: Keeper, prompt: str) -> None:
     """The keeper as an SDK agent: its tools bound to the Keeper, until it finishes."""
-    from agents import Agent, Runner, StopAtTools
+    from agents import Agent, StopAtTools
 
-    from agent.llm import build_model
+    from agent.llm import build_model, run_sync
     from agent.llm_trace import TraceHooks, store_for
 
     agent = Agent(name="wiki_keeper", instructions=KEEP,
@@ -168,26 +186,32 @@ def _run_keeper(cfg: Any, keeper: Keeper, prompt: str) -> None:
                   tool_use_behavior=StopAtTools(stop_at_tool_names=[END_TOOL]))
     hooks = TraceHooks(store_for(cfg), f"wiki_keeper_{time.strftime('%Y%m%d_%H%M%S')}",
                        "wiki_keeper", kind="wiki_keeper")
-    asyncio.run(Runner.run(agent, prompt, max_turns=MAX_TURNS, hooks=hooks))
+    run_sync(agent, prompt, max_turns=MAX_TURNS, hooks=hooks)
 
 
 def _ask(cfg: Any, name: str, prompt: str, output: type[BaseModel]) -> Any:
     """One structured model call, traced like the themes'."""
-    from agents import Agent, Runner
+    from agents import Agent
 
     from agent.agent import FirstAnswer
-    from agent.llm import build_model
+    from agent.llm import build_model, run_sync
     from agent.llm_trace import TraceHooks, store_for
 
     agent = Agent(name=name, instructions="Answer with the structured output asked for.",
                   model=build_model(cfg.agent.llm, log_dir=Path(cfg.agent.run_dir) / "llm_logs"),
                   output_type=FirstAnswer(output))
     hooks = TraceHooks(store_for(cfg), f"{name}_{time.strftime('%Y%m%d_%H%M%S')}", name, kind=name)
-    return asyncio.run(Runner.run(agent, prompt, max_turns=2, hooks=hooks)).final_output
+    return run_sync(agent, prompt, max_turns=2, hooks=hooks).final_output
 
 
-def _prompt(root: Path, name: str, text: str) -> str:
-    """The keeper's task for one raw file: the subdomains, the pages most like it, the file."""
+def _prompt(root: Path, name: str, text: str, keeper: Keeper | None = None) -> str:
+    """The keeper's task for one raw file: the subdomains, the pages most like it, the
+    file's items with their tags."""
+    from agent.raw_items import describe, items
+
+    meta, found = items(text)
+    if keeper is not None:
+        keeper.items = found
     all_pages = pages(root)
     near = search(text[:4000], Access(cross_domain_cases="open"), limit=SHORTLIST,
                   root=root).get("results", [])
@@ -195,9 +219,11 @@ def _prompt(root: Path, name: str, text: str) -> str:
     unwritten = sorted({link for p in all_pages.values() for link in p.links
                         if _resolve(link, all_pages, p.domain) is None})
     listed = "\n".join(f"* `{r['page']}` - {r['title']}: {r['summary']}" for r in near) or "(none)"
+    source = f" (source: {meta['source']})" if meta.get("source") else ""
+    body = "\n\n".join(describe(i) for i in found)
     return (f"Subdomains: {', '.join(domains) or 'none yet'}. Linked but not written yet: "
             f"{', '.join(unwritten) or 'none'}.\n\nThe pages most like the material:\n{listed}"
-            f"\n\nThe raw material, raw/{name}:\n\n{text[:RAW_CHARS]}")
+            f"\n\nThe raw material, raw/{name}{source} - {len(found)} item(s):\n\n{body[:RAW_CHARS]}")
 
 
 def _summarise_cases(root: Path, domain: str,
@@ -240,6 +266,12 @@ def ingest(cfg: Any, root: Path = WIKI_DIR,
            summarise: Callable[[str, str, str], CasesSummary] | None = None) -> list[dict[str, Any]]:
     """Ingest every pending raw file, one commit each; what each became. ``keep`` and
     ``summarise`` stand in for the model calls (tests)."""
+    with WRITE_LOCK:                          # not while an experiment page is written
+        return _ingest(cfg, Path(root), keep, summarise)
+
+
+def _ingest(cfg: Any, root: Path, keep: Callable[[Keeper, str], None] | None,
+            summarise: Callable[[str, str, str], CasesSummary] | None) -> list[dict[str, Any]]:
     root = ensure_wiki(Path(root))
     keep = keep or (lambda keeper, prompt: _run_keeper(cfg, keeper, prompt))
     summarise = summarise or (lambda domain, current, cases: _ask(
@@ -261,7 +293,7 @@ def ingest(cfg: Any, root: Path = WIKI_DIR,
         else:
             keeper = Keeper(root, name)
             try:
-                keep(keeper, _prompt(root, name, text))
+                keep(keeper, _prompt(root, name, text, keeper))
                 cases = sorted({m.group(1) for p in _changed(root) if (m := re.fullmatch(
                     r"domains/([^/]+/[^/]+)/cases/(?!summary\.md$)[^/]+\.md", p))})
                 for domain in cases:
@@ -270,7 +302,10 @@ def ingest(cfg: Any, root: Path = WIKI_DIR,
                 message = keeper.message or f"Ingest raw/{name}"
                 lines = ([f"  * {e['op']} `{e['page']}`" + (f" - {e['note']}" if e.get("note") else "")
                           for e in keeper.edits]
-                         + [f"  * made `domains/{d}/cases/summary` again" for d in cases])
+                         + [f"  * made `domains/{d}/cases/summary` again" for d in cases]
+                         + [f"  * item {n} left out: {why}" for n, why in keeper.skipped.items()])
+                if keeper.skipped:
+                    record["skipped"] = keeper.skipped
                 shas[record["sha"]] = name
             except Exception as error:  # noqa: BLE001 - no edits kept; tried again once it changes
                 git(root, "checkout", "HEAD", "--", "domains", check=False)

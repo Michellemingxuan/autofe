@@ -217,6 +217,14 @@ def _same_as(session: Session, clean: list[dict[str, Any]],
     return "; ".join(problems) or None
 
 
+def _sources(cited: Any) -> list[str]:
+    """The knowledge points - and pages - an idea cites, as ids: kp-0042, or a page."""
+    if isinstance(cited, str):
+        cited = re.split(r"[,\s]+", cited)
+    found = [str(c).strip().strip("[]`") for c in cited or []]
+    return list(dict.fromkeys(c for c in found if re.fullmatch(r"kp-\d{4,}|[\w./-]+/[\w.-]+", c)))
+
+
 def _scope_variables(session: Session) -> list[str]:
     """The scope variables an L3 idea may name - not the keys or the partition date."""
     scope = session.ws.scope()
@@ -333,12 +341,14 @@ def record_ideas(session: Session, ideas: list[dict[str, Any]],
             return {"ok": False, "error": problem}
         names.add(name)
         differs = str(idea.get("differs", "") or "").strip()
+        cited = _sources(idea.get("sources"))
         clean.append({"n": first + i, "round": session.round + 1, "name": name,
                       "title": title or name.replace("_", " ").capitalize(), "summary": summary,
                       "engine": engine, "lens": lens, "level": level,
                       "description": description, "measures": measures, "data": data,
                       "_same_as": str(idea.get("same_as", "") or "").strip(),
                       **({"differs": differs} if differs else {}),
+                      **({"sources": cited} if cited else {}),
                       **({"beyond_scope": True} if beyond else {}),
                       **({"variables": named} if named and not beyond else {})})
     focus = focus_engines(session)

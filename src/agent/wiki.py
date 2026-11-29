@@ -50,6 +50,7 @@ import math
 import re
 import shutil
 import subprocess
+import threading
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -57,7 +58,7 @@ from typing import Any
 
 __all__ = ["WIKI_DIR", "SEED_DIR", "Page", "Access", "pages", "index", "search", "read",
            "access_for", "brief_index", "frontmatter", "ensure_wiki", "git", "CASE_SECTIONS",
-           "sections", "patterns", "DOMAINS"]
+           "sections", "patterns", "DOMAINS", "WRITE_LOCK"]
 
 WIKI_DIR = Path(__file__).resolve().parents[2] / "wiki"
 SEED_DIR = Path(__file__).parent / "wiki_seed"
@@ -65,6 +66,7 @@ READ_CHARS = 12_000          # a page read at once, at most
 INDEX_LISTED = 60            # pages listed in the brief, at most - search finds the rest
 CASE_SECTIONS = ("Key points", "Findings", "Patterns")    # a case page's, in this order
 DOMAINS = ("underwriting", "customer_management", "fraud", "marketing")   # each has subdomains
+WRITE_LOCK = threading.RLock()  # one writer at a time: an ingest, an experiment page
 
 _LINK = re.compile(r"\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]")
 _WORD = re.compile(r"[a-z0-9]+")
@@ -147,16 +149,20 @@ def sections(body: str) -> dict[str, str]:
 
 def patterns(page: Page) -> list[dict[str, str]]:
     """A case's patterns: each bullet of its Patterns section, by its bold name
-    (``* **Minimum-pay slide** - ...``) or, with none, its first words."""
+    (``* **Minimum-pay slide** - ...``) or, with none, its first words - with its
+    point id once it is a knowledge point (agent.points)."""
     out = []
     items = re.split(r"^\s*[-*]\s+", sections(page.body).get("Patterns", ""), flags=re.M)
     for item in items[1:]:                                # [0]: any text before the bullets
         item = " ".join(item.split())
+        point = re.match(r"\[(kp-\d+)\](?: \(\+\d+/-\d+\))? ", item)
+        item = item[point.end():] if point else item
         if not item:
             continue
         named = re.match(r"\*\*(.+?)\*\*", item)
         name = named.group(1) if named else " ".join(item.split()[:8])
-        out.append({"theme": name.strip(" .:-"), "pattern": item, "case": page.id})
+        out.append({"theme": name.strip(" .:-"), "pattern": item, "case": page.id,
+                    **({"point": point.group(1)} if point else {})})
     return out
 
 

@@ -70,6 +70,19 @@ def wiki_revert(keeper: Keeper, rev: str) -> dict[str, Any]:
     return {"ok": True, "reverted": rev.strip(), "pages": pages_touched}
 
 
-def finish(keeper: Keeper, message: str) -> dict[str, Any]:
+def finish(keeper: Keeper, message: str, skipped: str = "") -> dict[str, Any]:
+    """The commit message - once every tagged item of the raw file has an edit in its
+    tagged area, or a reason in `skipped` ("2: already kp-0012; 4: ...")."""
+    from agent.raw_items import handled
+
+    reasons = {int(m.group(1)): m.group(2).strip()
+               for m in re.finditer(r"(\d+)\s*:\s*([^;]+)", skipped or "")}
+    open_ = [i for i in keeper.items if i.tags and not i.problems() and i.n not in reasons
+             and not handled(i, keeper.edits)]
+    if open_:
+        return {"ok": False, "error": "items not folded in yet: " + "; ".join(
+            f"item {i.n} ({i.kind} tagged {', '.join(i.tags)})" for i in open_)
+            + " - edit their tagged areas, or give each a reason in skipped"}
+    keeper.skipped = reasons
     keeper.message = one_line(message) or f"Ingest raw/{keeper.raw_name}"
     return {"ok": True, "done": True}

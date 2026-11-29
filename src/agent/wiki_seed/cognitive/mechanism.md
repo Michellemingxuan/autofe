@@ -1,12 +1,12 @@
 ---
 name: mechanism
-title: Mechanism simulation
+title: In-domain simulation
 question: Given how typical defaulters get there, what should we observe, and how early?
 knowledge: Financial, banking and behavioural theory on why people default - the theory library below
 direction: Forward - an assumed cause chain, to the decisions it forces, to the traces they leave
 basis: Mental simulation (Kahneman & Tversky, 1982); causal models (Sloman, 2005; Pearl, 2009); theory of mind (Premack & Woodruff, 1978)
 ---
-# Mechanism simulation
+# In-domain simulation
 
 Pick a mechanism from the library, then run it forward in your head: who is
 this customer, what happened to them, what do they do next, and which of

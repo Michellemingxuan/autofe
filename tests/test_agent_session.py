@@ -801,7 +801,7 @@ def test_proposals_wait_for_ideas_with_a_spread(no_history):
     session = _session(no_history, "x", params=RunParams(K=2, levels=["L3"]))
     session.ideas_required = True                      # as the runner sets it
     text = brief(session, "ideas")                     # the ideas stage's brief
-    assert "Ideas first" in text and "| `mechanism` | Mechanism simulation |" in text
+    assert "Ideas first" in text and "| `mechanism` | In-domain simulation |" in text
     assert "## Skill: ideas" in text
     assert "## Ideas first" not in brief(session)      # not the proposals" brief
     sql = ("SELECT customer_id, trans_dt, auth_decline_cnt_30d FROM wwcas_synthetic "
@@ -843,7 +843,7 @@ def test_proposals_wait_for_ideas_with_a_spread(no_history):
     assert "brainstorm" not in [t.name for t in tools.for_agent(session)]
     stage = build_agent(session, "ideas")
     assert stage.output_type.output_type is tools.Ideas          # read leniently: FirstAnswer
-    assert {t.name for t in stage.tools} == {"engine", "wiki_search", "wiki_read", "catalog", "scope", "sample_rows", "shots",
+    assert {t.name for t in stage.tools} == {"engine", "wiki_retrieve", "wiki_search", "wiki_read", "catalog", "scope", "sample_rows", "shots",
                                              "run_probe"}
 
 
@@ -1668,19 +1668,22 @@ def test_the_trace_viewer_shows_runs_calls_and_their_messages(tmp_path):
                  output_json=json.dumps([{"type": "function_call", "name": "screen_feature",
                                           "arguments": "{\"name\": \"x\"}"}]))
     client = create_viewer(tmp_path / "llm_traces.db").test_client()
-    index = client.get("/").get_data(as_text=True)
+    assert client.get("/").headers["Location"].endswith("/trace")      # the trace lives at /trace
+    index = client.get("/trace").get_data(as_text=True)
     assert "run_1" in index and "propose" in index
-    page = client.get("/run/run_1").get_data(as_text=True)     # the conversation
+    assert "<aside class='side'>" in index and "href='/trace/run/run_1'" in index   # the left panel
+    page = client.get("/trace/run/run_1").get_data(as_text=True)     # the conversation
     assert "propose &lt;a feature&gt;" in page                 # the runner's turn, escaped
     assert "Runner (user message)" in page                     # left: the runner's turns
     assert "LLM model (assistant message) → tool call · screen_feature" in page    # right
     assert "Tool (run by the runner) · screen_feature" in page
     assert "model call 1" in page and "1.2 s" in page
     assert page.count("THE BRIEF") == 1                        # each brief once
-    assert client.get("/run/run_1/lanes").status_code == 404   # one view: the conversation
+    assert client.get("/trace/run/run_1/lanes").status_code == 404   # one view: the conversation
     sha = store._conn.execute("SELECT sha FROM prompts").fetchone()[0]
-    assert "THE BRIEF" in client.get(f"/prompt/{sha}").get_data(as_text=True)
-    assert client.get("/run/nope").status_code == 404
+    assert "THE BRIEF" in client.get(f"/trace/prompt/{sha}").get_data(as_text=True)
+    assert client.get("/trace/run/nope").status_code == 404
+    assert client.get("/run/run_1").headers["Location"].endswith("/trace/run/run_1")   # old links
 
 
 
@@ -2590,16 +2593,24 @@ def test_the_keeper_adds_changes_and_deletes_parts_of_pages(tmp_path):
     from agent.tools.wiki_tools import (add_to_page, change_in_page, create_page, delete_from_page,
                                          delete_page, finish, move_page, wiki_diff, wiki_history,
                                          wiki_restore, wiki_revert)
+    from agent.tools.wiki_tools.kb import add_point
 
     _wiki(tmp_path)
     ensure_wiki(tmp_path)
     k = Keeper(tmp_path, "x.md")
     page = "domains/customer_management/cards/bust_out"
-    assert add_to_page(k, page, "* Cash advances repeated.", after="Spend bursts after a line increase.")["ok"]
+    # A bullet is a knowledge point: added as one, with an id, and not twice.
+    assert "add_point" in add_to_page(k, page, "* Cash advances repeated.", after="Spend bursts after a line increase.")["error"]
+    added = add_point(k, page, "Cash advances repeated, week after week.", section="Signs")
+    assert added["ok"] and added["point"] == "kp-0001"
+    assert "says this already" in add_point(k, page, "Cash advances repeated week after week")["error"]
+    assert "## Signs\n\n- [kp-0001] Cash advances repeated" in (tmp_path / f"{page}.md").read_text()
+    assert "points change only" in delete_from_page(k, page, "- [kp-0001] Cash advances repeated, week after week.\n")["error"]
+    assert add_to_page(k, page, "Prose stays text.", after="Spend bursts after a line increase.")["ok"]
     assert change_in_page(k, page, "summary: Draw the line, then leave.", "summary: Draw it out, then go.")["ok"]
     assert delete_from_page(k, page, "Spend bursts after a line increase.\n")["ok"]
     text = (tmp_path / f"{page}.md").read_text()
-    assert "Cash advances repeated" in text and "Spend bursts" not in text
+    assert "Cash advances repeated" in text and "Spend bursts after" not in text
     assert pages(tmp_path)[page].summary == "Draw it out, then go."
     assert "not in" in change_in_page(k, page, "no such passage", "x")["error"]
     assert "lose its title" in delete_from_page(k, page, "title: Credit bust-out\n")["error"]
@@ -2621,7 +2632,7 @@ def test_the_keeper_adds_changes_and_deletes_parts_of_pages(tmp_path):
     gone = delete_page(k, page, "folded into another page")
     assert gone["ok"] and gone["linked_from"] == ["domains/customer_management/cards/index"]
     assert "indexes pages" in delete_page(k, "domains/customer_management/cards/index", "x")["error"]
-    assert [e["op"] for e in k.edits] == ["added", "changed", "deleted", "created", "removed"]
+    assert [e["op"] for e in k.edits] == ["point_added", "added", "changed", "deleted", "created", "removed"]
 
 
 def test_each_raw_file_is_one_commit_and_the_keeper_restores_and_reverts_from_history(tmp_path):
@@ -2786,7 +2797,7 @@ def test_an_exploration_draws_the_patterns_of_the_home_domains_cases_first(no_hi
     session = _session(no_history, themes.OPEN, explore=True, params=RunParams(K=2, levels=["L1"]))
     first = themes.draw_theme(session)
     assert first["case"] == "domains/customer_management/cards/cases/CR-7" and "wiki_read" in first["next"]
-    assert "how it shows" in first["pattern"]
+    assert first["pattern"] in {t["pattern"] for t in pool if t.get("case")}   # either, at random
     assert session.events[-1]["case"] == first["case"]
     session.round = 1
     assert themes.draw_theme(session)["case"]                               # a case's pattern again

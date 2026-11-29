@@ -22,7 +22,6 @@ round, and successive runs walk on from where the earlier ones stopped.
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import random
@@ -130,7 +129,7 @@ def save(ws: Workspace, themes: list[str]) -> list[str]:
 
 def generate(ws: Workspace) -> list[str]:
     """Ask the model for the themes, and save them."""
-    from agents import Agent, Runner
+    from agents import Agent
 
     from agent.agent import FirstAnswer
     from agent.llm import build_model
@@ -151,7 +150,9 @@ def generate(ws: Workspace) -> list[str]:
 
     hooks = TraceHooks(store_for(ws.cfg), f"themes_{time.strftime('%Y%m%d_%H%M%S')}", "themes",
                        kind="themes")
-    result = asyncio.run(Runner.run(agent, context_of(ws), max_turns=2, hooks=hooks))
+    from agent.llm import run_sync
+
+    result = run_sync(agent, context_of(ws), max_turns=2, hooks=hooks)
     return save(ws, result.final_output.themes)
 
 

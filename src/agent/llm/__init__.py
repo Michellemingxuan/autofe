@@ -14,7 +14,7 @@ from agents import OpenAIChatCompletionsModel
 
 from validation.config import LLMConfig
 
-__all__ = ["build_model"]
+__all__ = ["build_model", "run_sync"]
 
 # One safechain client per (model, log folder) for the process: its model is
 # built once - a token acquisition - and reused by every agent and run after.
@@ -50,3 +50,25 @@ def build_model(llm: LLMConfig, log_dir: str | Path = "outputs/agent/llm_logs"
         return OpenAIChatCompletionsModel(model=llm.model, openai_client=_SAFECHAIN[key])
 
     raise ValueError(f"unknown llm backend {llm.backend!r}; use openai or safechain")
+
+
+def run_sync(agent, prompt, **kwargs):
+    """``Runner.run`` in an event loop of its own - for a one-off call (the wiki keeper,
+    a summary, a routing, the themes) - with the model's client closed inside that
+    loop. Left open, the client is closed later, after its loop has gone: "Event
+    loop is closed". The shared safechain client stays open."""
+    import asyncio
+
+    from agents import Runner
+
+    async def run():
+        try:
+            return await Runner.run(agent, prompt, **kwargs)
+        finally:
+            client = getattr(agent.model, "_client", None)
+            if client is not None and all(client is not c for c in _SAFECHAIN.values()):
+                close = getattr(client, "close", None)
+                if close is not None:
+                    await close()
+
+    return asyncio.run(run())

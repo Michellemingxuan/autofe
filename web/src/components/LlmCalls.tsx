@@ -129,7 +129,7 @@ export function LlmCalls({ runId, onClose }: Props) {
           </div>
           <div className={s.headRight}>
             {viewer && (
-              <a className={s.open} href={`${viewer}/run/${runId}`} target="_blank" rel="noreferrer"
+              <a className={s.open} href={`${viewer}/trace/run/${runId}`} target="_blank" rel="noreferrer"
                  title="The same calls in the standalone trace viewer, in a new tab">Open in trace viewer ↗</a>
             )}
             <button className={s.close} onClick={onClose} aria-label="Close">×</button>

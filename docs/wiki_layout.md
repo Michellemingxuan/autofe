@@ -1,6 +1,30 @@
 # Idea-engine wiki: layout
 
 ```
+ raw materials (developers)              experiment results (evaluations)
+   tagged KB points and cases               verdicts, gains, inference
+            │                                         │
+            ▼                                         ▼
+   keeper - ACE-style deltas               reflection - experience extraction
+   add / update / merge / remove points     counts on the points behind each
+   (ids, dedupe and merge by code)          feature; the run's page; lessons
+            │                                         │
+            └──────────────►  markdown wiki + git  ◄──┘     one commit per update
+                                     │
+                                     ▼
+              engine-based retrieval: LLM routing + expanded keyword search
+                                     │
+                                     ▼
+                 cognitive engines → ideas (citing points) → features
+```
+
+Modules: `agent/wiki.py` (pages, access, search), `agent/points.py` (knowledge
+points), `agent/raw_items.py` (raw files), `agent/wiki_ingest.py` and
+`agent/tools/wiki_tools/` (the keeper), `agent/experiments.py` (reflection),
+`agent/retrieve.py` (retrieval), `agent/wiki_viewer.py` (its pages in the trace
+viewer), `agent/wiki_demo.py` (the three flows on a demo wiki, with the model).
+
+```
 wiki/                                    its own git repository - kept by the agent, outside autofe's
 ├── raw/                                 the only folder users touch: drop material here
 │   ├── <anything>.md                    hashed, so each version is ingested once
@@ -31,9 +55,9 @@ wiki/                                    its own git repository - kept by the ag
 │   ├── morphological.md
 │   └── others.md
 │
-├── experiments/                         reflections on evaluation results (trigger to be decided)
-│   └── <model>/
-│       └── <page>.md                    what helped, what did not, and why
+├── experiments/                         what each discovery run taught - written by the harness
+│   └── <model>/                         cfg.run.name, e.g. cdss_us_sbs; read by that model alone
+│       └── <run_id>.md                  one run: written when it ends, revised after each evaluation
 │
 ├── index.json                           catalog: id, kind, domain (or domain/subdomain), title, summary, links, case_id
 └── log.md                               what each ingest changed, and why
@@ -98,6 +122,7 @@ agent:
 ## Discovery agent's tools
 
 - **Index in the brief:** the titles and one-line summaries of the pages the model may read.
+- **`wiki_retrieve(engine, query)`:** engine-based retrieval - see Retrieval below.
 - **`wiki_search(query, domain?, kind?)`:** (domain: a domain or a subdomain) ranked word matching over title, summary, case id and body, filtered by access; returns the top pages with snippets.
 - **`wiki_read(page)`:** the full page, its case id and its `[[links]]`, capped in size; a closed page returns a short refusal.
 
@@ -115,6 +140,7 @@ written yet and the eight pages most like it, and edits the wiki as an editor:
 | Tool | What it does |
 |---|---|
 | `wiki_search`, `wiki_read` | find pages; read one as a file, frontmatter included |
+| `add_point`, `update_point`, `merge_points`, `remove_point` | knowledge points as deltas: ids, dedupe and counts are the harness's |
 | `create_page` | a page no page covers; a case is named by its case id |
 | `add_to_page` | add text after a passage of a page, or at its end |
 | `change_in_page` | replace one passage - frontmatter lines too |
@@ -125,7 +151,7 @@ written yet and the eight pages most like it, and edits the wiki as an editor:
 | `wiki_diff` | `git show` of a commit, or of one page in it |
 | `wiki_restore` | a page as of a commit (a deleted page: as of `<rev>^`) |
 | `wiki_revert` | undo the page edits of one commit (raw files and records stay) |
-| `finish` | the commit message |
+| `finish` | the commit message - refused while a tagged item is not folded in, unless `skipped` says why |
 
 The tools refuse what is not the keeper's: the engines, the cases summaries,
 anything outside `domains/`; a passage that is not in the page exactly once; a
@@ -139,3 +165,130 @@ rewrites `index.json`, appends the edits to `log.md` and commits it all: **one
 commit per raw file**, its message the keeper's. A file that fails leaves no
 edits - the pages go back to the last commit - and is recorded with its error,
 then tried again once it changes. The same text under another name is skipped.
+
+## Experiments
+
+A page per discovery run, `experiments/<model>/<run_id>.md`, by `src/agent/experiments.py`:
+
+- **When the run ends**, the page is written: the facts from the run's own files
+  (direction or the themes drawn, what was screened, the features kept with their
+  screen gains) and the model's reflection on them and on the run's `process.md`.
+- **When an evaluation ends** - with the inference on the target cases - the page
+  of each run whose features it measured is revised: the evaluation's facts go in
+  (each feature's and combination's verdict, test Gini gain, capture gain, SHAP
+  rank, and how many target cases the new model flags sooner than base, or alone),
+  and the reflection is revised in their light; the evaluation outweighs the screen.
+
+```markdown
+## Run              facts: the direction, the themes, the features kept
+## What helped      the reflection
+## What did not
+## Why
+## Evaluation       facts: one subsection per evaluation, ### Evaluation <eval_id>
+## Next             what a later run should try, or stop trying
+```
+
+Only the model's own runs read its pages; the discovery agent sees them in its
+brief. Each write is one commit of the wiki; the server writes them in the
+background, and an ingest and a page write never run at once.
+
+## Knowledge points
+
+Knowledge is kept as points - one bullet each, as ACE keeps its playbook:
+
+```markdown
+- [kp-0042] (+2/-1) **Revolving pay-rate collapse** - a sudden, severe fall in the
+  revolving payment rate: a cliff, not a slope.
+```
+
+The id is the harness's; the counts are how often a feature drawn from the point
+held up (+) or failed (-) in evaluation, and show once there are any. Points live
+on subpages, in a case's Key points and Patterns (its Findings are facts) and on
+`experiments/<model>/lessons`; index pages are navigation and hold none.
+
+Updates are deltas merged by code: `add_point` (refused, with the twin's id, when
+a point of the same area says it already - grow-and-refine), `update_point` (same
+id and counts), `merge_points` (counts summed), `remove_point`. A passage edit
+that would change a point, or add a bullet as text, is refused.
+
+## Raw materials
+
+Developers drop files in `raw/`; each item is tagged with where it belongs:
+
+```markdown
+---
+source: collections team, case reviews Q3
+---
+## KB [customer_management/cdss_us_sbs]
+- one knowledge point per bullet
+## KB [fraud, customer_management/cdss_us_sbs]
+- a point that bears on both
+## Case CR-30412 [customer_management/cdss_us_sbs]
+the case review
+```
+
+The keeper is told each item and its tags, and `finish` is refused while a
+tagged item has no edit in its tagged area and no reason in `skipped`. Untagged
+text is filed where it fits.
+
+## Reflection: experiment results into the wiki
+
+Ideas cite the points they draw on (`sources`). When an evaluation ends:
+
+1. **Counts** - each feature's verdict follows its idea to the points it cites:
+   PASS adds one helpful, FAIL one harmful - once per evaluation and feature
+   (`experiments/<model>/feedback.json`).
+2. **The run's page** is revised with the evaluation's facts (see Experiments).
+3. **Lessons** - the reflection gives lessons deltas (add, update, remove) for
+   `experiments/<model>/lessons`, merged by code like the keeper's: a lesson like
+   one there already is left out.
+
+## Retrieval: query → route → hits → ideas
+
+`wiki_retrieve(engine, query)`, a discovery tool:
+
+| Engine | Its reach |
+|---|---|
+| mechanism | in-domain: the home subdomain, its domain's own pages, the lessons |
+| contrastive | the home subdomain's cases, the lessons |
+| analogy | cross-domain: every other domain and subdomain, their cases' summaries |
+| morphological | the lessons, the home subdomain |
+| others | everything the model may read |
+
+A model call routes the query within the reach - the areas (with why) and the
+words the wiki would use for it - and a keyword search (BM25) ranks the points
+and paragraphs there, the expansions at 0.6 of a query word, a point's counts
+moving it up or down. A failed routing searches the whole reach with the query's
+own words. Each retrieval is a `wiki_retrieved` event of the run.
+
+## Seeing it: the viewer
+
+The viewer (`http://127.0.0.1:49020`, beside the server) has a navigation panel on
+the left: **Trace** (`/trace`, the model calls, run by run) and **Wiki**:
+
+- **Update records** (`/wiki`) - one row per update of the wiki: its commit, status
+  (Committed, Run write-up, Evaluation, Manual Edit, Skipped, Failed, Seed), the raw
+  file or source, the pages it touched, when; Details opens the message and the
+  files, and links to the update.
+- **An update** (`/wiki/commit/<rev>`) - a figure: the raw material on the left,
+  item by item with its tags (`KB_POINT · cards`, `CASE · C-9001`); a card per wiki
+  page it changed on the right (Modified, Merged, Created, Auto-Regenerated), with
+  the change; a line from each item to each page, labelled with the keeper's
+  operation (`+ add_point`, `⇄ merge_points`, `+ create_page`), and a dashed one
+  from a case to the cases summary made again from it. For an evaluation: each
+  feature, PASS or FAIL, to the points it cited (`+1 helpful`, `+1 harmful`), the
+  reflection to the run's page and the lessons. The full diff below. Which item
+  made which edit is read from the item's tags and words - the keeper records the
+  edits by page, not by item.
+- **Ideation** (`/wiki/ideate`) - an engine, a home area and a query, through the
+  four steps an idea takes: the engine's reach in the wiki; the model's routing
+  (areas, with why, and the widened words); the keyword search's hits, with their
+  counts and scores; the model reasoning through the engine's move to ideas, each
+  citing the points it stands on. It calls the configured model.
+
+A run's retrievals are in its Model calls, as its `wiki_retrieve` tool calls and
+their results. The flows are tested in `tests/test_wiki_flows.py`; to watch them
+with the model on a demo wiki (made-up material, never yours):
+
+    PYTHONPATH=src python -m agent.wiki_demo -c configs/synthetic_agent.yaml
+    # -> http://127.0.0.1:49021/wiki

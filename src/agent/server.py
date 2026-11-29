@@ -250,10 +250,15 @@ def _run_summary(folder: Path) -> dict[str, Any] | None:
 def create_app(config_path: str, static_dir: str | None = None,
                run_session: Callable[[Session], Any] | None = None,
                make_themes: Callable[[Any], list[str]] | None = None,
-               ingest_wiki: Callable[[Any], Any] | None = None) -> Flask:
-    """``run_session`` runs an agent job, ``make_themes`` the theme pool and
-    ``ingest_wiki`` the wiki's raw files (agent.wiki_ingest); the defaults drive the LLM. Tests pass their own, so the whole API can be
-    exercised without a model."""
+               ingest_wiki: Callable[[Any], Any] | None = None,
+               write_experiments: Callable[[Any, str, Any], Any] | None = None) -> Flask:
+    """``run_session`` runs an agent job, ``make_themes`` the theme pool,
+    ``ingest_wiki`` the wiki's raw files (agent.wiki_ingest) and ``write_experiments``
+    the wiki's experiment pages - ``(ws, "run", folder)`` when a discovery run ends,
+    ``(ws, "evaluation", eval_id)`` when an evaluation does (agent.experiments). The
+    defaults drive the LLM. Tests pass their own, so the whole API can be exercised
+    without a model; with their own ``run_session`` and no ``write_experiments``, no
+    experiment page is written."""
     setup = Setup(config_path)
     cfg, ws = setup.load()
     ctx: dict[str, Any] = {"cfg": cfg, "ws": ws}
@@ -322,6 +327,33 @@ def create_app(config_path: str, static_dir: str | None = None,
 
         threading.Thread(target=work, daemon=True).start()
 
+    def _default_experiments(ws: Any, kind: str, what: Any) -> Any:
+        from agent import experiments
+
+        return (experiments.after_run(ws, what) if kind == "run"
+                else experiments.after_evaluation(ws, what))
+
+    experiments_writer = write_experiments or (None if run_session else _default_experiments)
+    ctx["experiments"] = {"writing": 0, "error": None}
+
+    def write_experiment(kind: str, what: Any) -> None:
+        """An experiment page written or revised in the background - after a run, after
+        an evaluation."""
+        if experiments_writer is None:
+            return
+        state = ctx["experiments"]
+        state["writing"] += 1
+
+        def work() -> None:
+            try:
+                experiments_writer(ctx["ws"], kind, what)
+            except Exception as exc:  # noqa: BLE001 - kept for the status
+                state["error"] = f"{kind} {what}: {type(exc).__name__}: {exc}"
+            finally:
+                state["writing"] -= 1
+
+        threading.Thread(target=work, daemon=True).start()
+
     # ------------------------------------------------------------ helpers
     def busy_jobs(kind: str | None = None) -> list[str]:
         """The agent jobs running now: a discovery run or a linkage."""
@@ -357,7 +389,15 @@ def create_app(config_path: str, static_dir: str | None = None,
     def start_session(session: Session, approver: ServerApprover) -> Hub:
         hub = Hub(session, approver)
         hubs[session.kind][session.run_id] = hub
-        hub.start(lambda: runner(session))
+
+        def work() -> None:
+            try:
+                runner(session)
+            finally:                          # what the run taught, in the wiki
+                if session.kind == "direction":
+                    write_experiment("run", session.run_dir)
+
+        hub.start(work)
         return hub
 
     def watch_sources() -> None:
@@ -834,7 +874,12 @@ def create_app(config_path: str, static_dir: str | None = None,
         process = EvaluationProcess(job)
         hub = Hub(process)
         hubs["evaluation"][job.eval_id] = hub
-        hub.start(process.run)
+
+        def work() -> None:
+            process.run()                     # the evaluation, then its inference
+            write_experiment("evaluation", job.eval_id)
+
+        hub.start(work)
         return jsonify(eval_id=job.eval_id), 202
 
     @app.post("/api/evaluations/<eval_id>/cancel")
@@ -976,8 +1021,10 @@ def start_trace_viewer(app: Flask, host: str, port: int) -> str | None:
 
     cfg = app.config["WORKSPACE"]["cfg"]
     try:
-        server = make_server(host, port, create_viewer(trace_path(cfg), cfg.agent.run_dir),
-                             threaded=True)
+        from agent.wiki import WIKI_DIR
+
+        server = make_server(host, port, create_viewer(trace_path(cfg), cfg.agent.run_dir,
+                                                       WIKI_DIR, cfg), threaded=True)
     except (OSError, SystemExit) as err:         # the port is taken: werkzeug exits on it
         print(f"trace viewer not started on port {port}: {err or 'address in use'}")
         return None
