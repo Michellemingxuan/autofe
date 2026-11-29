@@ -85,21 +85,23 @@ def test_a_tagged_raw_file_becomes_points_and_a_case_in_one_commit(wiki):
         assert "Item 1: KB - tagged customer_management/cards" in prompt
         assert "Item 3: case C-9 - tagged customer_management/cards" in prompt
         # A new point gets the next id; one the wiki has already is refused, with its id.
-        seen["new"] = add_point(k, f"domains/{HOME}/signals", "Cash advances taken week after "
-                                "week, each larger than the last.", "Payments")
-        seen["twin"] = add_point(k, f"domains/{HOME}/signals",
-                                 "A sudden fall in the revolving payment rate: a cliff.", "Payments")
-        update_point(k, seen["twin"]["like"], "**Pay-rate cliff** - a sudden fall in the revolving "
-                                              "payment rate: a cliff, not a slope.")
+        # Each edit names the item it folds in.
+        seen["new"] = k.on(1, lambda: add_point(k, f"domains/{HOME}/signals", "Cash advances taken "
+                                                "week after week, each larger than the last.", "Payments"))
+        seen["twin"] = k.on(1, lambda: add_point(k, f"domains/{HOME}/signals", "A sudden fall in the "
+                                                 "revolving payment rate: a cliff.", "Payments"))
+        k.on(1, lambda: update_point(k, seen["twin"]["like"], "**Pay-rate cliff** - a sudden fall in "
+                                                             "the revolving payment rate: a cliff, not a slope."))
+        assert not k.on(7, lambda: None)["ok"]                            # no item 7
         # finish is refused while a tagged item has no edit in its tagged area.
         seen["early"] = finish(k, "too soon")
-        create_page(k, "domains/fraud/contact_changes", "Contact changes",
-                    "Changed details before spend.",
-                    "# Contact changes\n\n- Contact details changed days before the first large spend.")
-        create_page(k, f"domains/{HOME}/cases/C-9", "Minimum then cash", "A slide, then cash.",
+        k.on(2, lambda: create_page(k, "domains/fraud/contact_changes", "Contact changes",
+                                    "Changed details before spend.",
+                                    "# Contact changes\n\n- Contact details changed days before the first large spend."))
+        k.on(3, lambda: create_page(k, f"domains/{HOME}/cases/C-9", "Minimum then cash", "A slide, then cash.",
                     "# Minimum then cash\n\n## Key points\n\n- Slid to the minimum, then drew cash.\n\n"
                     "## Findings\n\nMinimum payments for four months; weekly cash advances.\n\n"
-                    "## Patterns\n\n- **Cash after the slide** - cash advances follow a minimum-pay slide.")
+                    "## Patterns\n\n- **Cash after the slide** - cash advances follow a minimum-pay slide."))
         finish(k, "Q3 reviews: cash advance escalation, a takeover sign, case C-9")
 
     done = ingest(None, wiki, keep, lambda d, c, cs: CasesSummary(summary="s", body="# What they teach\n\n* x"))
@@ -128,7 +130,7 @@ def test_a_tagged_raw_file_becomes_points_and_a_case_in_one_commit(wiki):
     page = viewer.get(f"/wiki/commit/{last['rev']}").get_data(as_text=True)
     # The update as a figure: the raw file's items on the left, with their tags; a card
     # per page it changed on the right; a line from each item to each page, labelled
-    # with the keeper's operation - and the full diff below.
+    # with the keeper's operation; each card its counts and its diff.
     assert "Raw material · wiki/raw/q3_reviews.md" in page and "collections team" in page
     assert "<span class='badge t-a'>CASE · C-9</span>" in page and "KB_POINT · fraud" in page
     edges = json.loads(html.unescape(re.search(r"data-edges='([^']*)'", page).group(1)))
@@ -137,9 +139,15 @@ def test_a_tagged_raw_file_becomes_points_and_a_case_in_one_commit(wiki):
     labels = {(e["s"], path[e["d"]], e["label"]) for e in edges}
     assert any(p_.endswith("cards/cases/C-9.md") and l_ == "+ create_page" for _, p_, l_ in labels)
     assert any(p_ == "fraud/contact_changes.md" for _, p_, _ in labels)
+    # Each line from the item the keeper named: item 1 (index 0) to the signals page only.
+    assert all(e.get("exact") for e in edges if not e.get("regen")) and "predates" not in page
+    assert {path[e["d"]] for e in edges if e["s"] == 0 and not e.get("regen")} == {f"{HOME}/signals.md"}
+    assert {(s_, l_) for s_, p_, l_ in labels if p_ == "fraud/contact_changes.md"} == {(1, "+ create_page")}
+    assert "point_added `domains/customer_management/cards/signals` - kp-0007 (item 1)" in (wiki / "log.md").read_text()
     assert any(l_ == "+ add_point" or l_ == "✎ update_point" for _, _, l_ in labels)
-    assert "<div class='ln a'>+ kp-0007 · Cash advances" in page                     # the card shows the new point
-    assert re.search(r"<tr class='a'><td class='n'></td><td class='n'>\d+</td><td class='c'>\+- \[kp-0007\]", page)
+    assert re.search(r"<div class='chg'><table class='diff'>.*?<tr class='a'><td class='n'></td><td class='n'>\d+</td>"
+                     r"<td class='c'>\+- \[kp-0007\]", page) and "Full diff" not in page
+    assert re.search(r"signals\.md</span><span class='nb'><span class='add'>\+\d+</span> <span class='del'>−\d+</span>", page)
     assert "<h1>Ingested raw/q3_reviews.md" in page and "The keeper's message:</b> Q3 reviews" in page
     records = viewer.get("/wiki").get_data(as_text=True)
     assert "Wiki Update Records" in records and "<span class='badge t-g'>Committed</span>" in records
@@ -371,3 +379,15 @@ def test_ideas_name_what_they_stand_on_by_short_refs():
     assert "* [T1] (domains/x/cases/summary): a passage" in asked[0] and "Propose 4 feature ideas" in asked[0]
     assert out["ideas"][0]["sources"] == ["domains/x/cases/summary#3", "kp-0002"]     # T9: not a hit
     assert out["refs"] == {"kp-0002": "kp-0002", "domains/x/cases/summary#3": "T1"}
+
+
+def test_an_edit_counts_for_the_item_it_names_only():
+    """finish asks each tagged item for an edit in its area: an edit the keeper made
+    for another item does not count, one it named no item for does."""
+    from agent.raw_items import handled, items
+
+    _, (kb_cards, kb_fraud, case) = items(RAW)
+    fraud_edit = {"op": "point_added", "page": "domains/fraud/takeover/signals"}
+    assert not handled(kb_fraud, [{**fraud_edit, "item": 1}])            # made for item 1
+    assert handled(kb_fraud, [{**fraud_edit, "item": 2}]) and handled(kb_fraud, [fraud_edit])
+    assert handled(case, [{"op": "created", "page": f"domains/{HOME}/cases/C-9", "item": 3}])

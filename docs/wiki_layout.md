@@ -273,13 +273,16 @@ the left: **Trace** (`/trace`, the model calls, run by run) and **Wiki**:
 - **An update** (`/wiki/commit/<rev>`) - a figure: the raw material on the left,
   item by item with its tags (`KB_POINT · cards`, `CASE · C-9001`); a card per wiki
   page it changed on the right (Modified, Merged, Created, Auto-Regenerated), with
-  the change; a line from each item to each page, labelled with the keeper's
+  its +/− counts and its diff, scrolling; a line from each item to each page, labelled with the keeper's
   operation (`+ add_point`, `⇄ merge_points`, `+ create_page`), and a dashed one
   from a case to the cases summary made again from it. For an evaluation: each
   feature, PASS or FAIL, to the points it cited (`+1 helpful`, `+1 harmful`), the
-  reflection to the run's page and the lessons. The full diff below. Which item
-  made which edit is read from the item's tags and words - the keeper records the
-  edits by page, not by item.
+  reflection to the run's page and the lessons. Each line is
+  the keeper's own record: every edit it makes names the raw item it folds in
+  (`item=3`, 0 for a link or tidying of its own), and an edit made for one item
+  does not count for another when finish checks the tags. Updates ingested before
+  edits were named this way have their links read from the items' tags and words,
+  and say so.
 - **Ideation** (`/wiki/ideate`) - an engine, a home area and a query, through the
   four steps an idea takes: the engine's reach in the wiki; the model's routing
   (areas, with why, and the widened words); the keyword search's hits, with their

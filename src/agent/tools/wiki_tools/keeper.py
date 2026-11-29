@@ -45,6 +45,7 @@ class Keeper:
         self.message: str | None = None
         self.items: list[Any] = []           # the raw file's tagged items (agent.raw_items)
         self.skipped: dict[int, str] = {}    # items left out, and why
+        self.item: int | None = None         # the raw item the edit under way folds in
 
     def path(self, pid: str) -> Path:
         return self.root / f"{pid}.md"
@@ -87,7 +88,21 @@ class Keeper:
         return pid, problem, ("" if problem else self.path(pid).read_text())
 
     def record(self, op: str, pid: str, note: str = "") -> None:
-        self.edits.append({"op": op, "page": pid, **({"note": note} if note else {})})
+        self.edits.append({"op": op, "page": pid, **({"note": note} if note else {}),
+                           **({"item": self.item} if self.item else {})})
+
+    def on(self, item: int, call: Any) -> dict[str, Any]:
+        """Run one edit for a raw item - its number, as listed; 0 for an edit of the
+        keeper's own (a link, tidying) - so the edits it records name their item."""
+        known = [i.n for i in self.items]
+        if item and known and item not in known:
+            return {"ok": False, "error": f"no item {item} - the items are {', '.join(map(str, known))}; "
+                                          "0 for an edit of your own"}
+        self.item = item or None
+        try:
+            return call()
+        finally:
+            self.item = None
 
     def new_point_id(self) -> str:
         return next_id(self.root)

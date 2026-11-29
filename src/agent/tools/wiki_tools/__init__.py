@@ -74,7 +74,7 @@ def for_keeper(keeper: Keeper) -> list[Any]:
         return _dump(wiki_read(keeper, page))
 
     @function_tool(name_override="create_page")
-    def _create_page(page: str, title: str, summary: str, body: str) -> str:
+    def _create_page(page: str, title: str, summary: str, body: str, item: int = 0) -> str:
         """Create a page no page covers yet.
 
         Args:
@@ -90,61 +90,73 @@ def for_keeper(keeper: Keeper) -> list[Any]:
                 this order: "## Key points" (the case in a few lines), "## Findings" (its
                 facts, as reviewed) and "## Patterns" (what it shows of the domain, one
                 bullet each: "* **<a short name>** - how it shows").
+            item: the raw item this edit folds in - its number, as listed; 0 for an
+                edit of your own (a link, tidying).
         """
-        return _dump(create_page(keeper, page, title, summary, body))
+        return _dump(keeper.on(item, lambda: create_page(keeper, page, title, summary, body)))
 
     @function_tool(name_override="add_to_page")
-    def _add_to_page(page: str, text: str, after: str = "") -> str:
+    def _add_to_page(page: str, text: str, after: str = "", item: int = 0) -> str:
         """Add text to a page: right after a passage of it, or at its end.
 
         Args:
             page: the page's id.
             text: the markdown to add.
             after: a passage of the page, copied exactly, unique in it. Empty = at the end.
+            item: the raw item this edit folds in - its number, as listed; 0 for an
+                edit of your own (a link, tidying).
         """
-        return _dump(add_to_page(keeper, page, text, after))
+        return _dump(keeper.on(item, lambda: add_to_page(keeper, page, text, after)))
 
     @function_tool(name_override="change_in_page")
-    def _change_in_page(page: str, old: str, new: str) -> str:
+    def _change_in_page(page: str, old: str, new: str, item: int = 0) -> str:
         """Replace one passage of a page - frontmatter lines too (title, summary).
 
         Args:
             page: the page's id.
             old: the passage, copied exactly from wiki_read, unique in the page.
             new: what replaces it.
+            item: the raw item this edit folds in - its number, as listed; 0 for an
+                edit of your own (a link, tidying).
         """
-        return _dump(change_in_page(keeper, page, old, new))
+        return _dump(keeper.on(item, lambda: change_in_page(keeper, page, old, new)))
 
     @function_tool(name_override="delete_from_page")
-    def _delete_from_page(page: str, old: str) -> str:
+    def _delete_from_page(page: str, old: str, item: int = 0) -> str:
         """Remove one passage of a page.
 
         Args:
             page: the page's id.
             old: the passage, copied exactly from wiki_read, unique in the page.
+            item: the raw item this edit folds in - its number, as listed; 0 for an
+                edit of your own (a link, tidying).
         """
-        return _dump(delete_from_page(keeper, page, old))
+        return _dump(keeper.on(item, lambda: delete_from_page(keeper, page, old)))
 
     @function_tool(name_override="delete_page")
-    def _delete_page(page: str, reason: str) -> str:
+    def _delete_page(page: str, reason: str, item: int = 0) -> str:
         """Delete a page the material shows wrong or redundant.
 
         Args:
             page: the page's id.
             reason: one line on why.
+            item: the raw item this edit folds in - its number, as listed; 0 for an
+                edit of your own (a link, tidying).
         """
-        return _dump(delete_page(keeper, page, reason))
+        return _dump(keeper.on(item, lambda: delete_page(keeper, page, reason)))
 
     @function_tool(name_override="move_page")
-    def _move_page(page: str, to: str) -> str:
+    def _move_page(page: str, to: str, item: int = 0) -> str:
         """Move a page to another id - a case to the domain it belongs to, say. The links
         to it are changed for you.
 
         Args:
             page: the page's id now.
             to: its new id.
+            item: the raw item this edit folds in - its number, as listed; 0 for an
+                edit of your own (a link, tidying).
         """
-        return _dump(move_page(keeper, page, to))
+        return _dump(keeper.on(item, lambda: move_page(keeper, page, to)))
 
     @function_tool(name_override="wiki_history")
     def _wiki_history(page: str = "", n: int = 15) -> str:
@@ -198,7 +210,7 @@ def for_keeper(keeper: Keeper) -> list[Any]:
         return _dump(finish(keeper, message, skipped))
 
     @function_tool(name_override="add_point")
-    def _add_point(page: str, text: str, section: str = "") -> str:
+    def _add_point(page: str, text: str, section: str = "", item: int = 0) -> str:
         """Add a knowledge point - one bullet - to a page; the harness gives its id.
         Refused, with its id, when a point of the same area says it already.
 
@@ -208,21 +220,25 @@ def for_keeper(keeper: Keeper) -> list[Any]:
                 fall in the revolving payment rate, not a slope".
             section: the page's ## section to put it under - made if new; a case's
                 points go under "Key points" or "Patterns". Empty: the page's end.
+            item: the raw item this edit folds in - its number, as listed; 0 for an
+                edit of your own (a link, tidying).
         """
-        return _dump(add_point(keeper, page, text, section))
+        return _dump(keeper.on(item, lambda: add_point(keeper, page, text, section)))
 
     @function_tool(name_override="update_point")
-    def _update_point(point: str, text: str) -> str:
+    def _update_point(point: str, text: str, item: int = 0) -> str:
         """Sharpen or correct a point; it keeps its id and its counts.
 
         Args:
             point: its id, e.g. kp-0042.
             text: its new text.
+            item: the raw item this edit folds in - its number, as listed; 0 for an
+                edit of your own (a link, tidying).
         """
-        return _dump(update_point(keeper, point, text))
+        return _dump(keeper.on(item, lambda: update_point(keeper, point, text)))
 
     @function_tool(name_override="merge_points")
-    def _merge_points(into: str, points: list[str], text: str = "") -> str:
+    def _merge_points(into: str, points: list[str], text: str = "", item: int = 0) -> str:
         """Points that say one thing, made one: `into` keeps its id and takes the
         others' counts; the others go.
 
@@ -230,18 +246,22 @@ def for_keeper(keeper: Keeper) -> list[Any]:
             into: the point kept, e.g. kp-0042.
             points: the points merged into it.
             text: its new text, if the merge changes it; empty = as it is.
+            item: the raw item this edit folds in - its number, as listed; 0 for an
+                edit of your own (a link, tidying).
         """
-        return _dump(merge_points(keeper, into, points, text))
+        return _dump(keeper.on(item, lambda: merge_points(keeper, into, points, text)))
 
     @function_tool(name_override="remove_point")
-    def _remove_point(point: str, reason: str) -> str:
+    def _remove_point(point: str, reason: str, item: int = 0) -> str:
         """Remove a point the material shows wrong.
 
         Args:
             point: its id.
             reason: one line on why.
+            item: the raw item this edit folds in - its number, as listed; 0 for an
+                edit of your own (a link, tidying).
         """
-        return _dump(remove_point(keeper, point, reason))
+        return _dump(keeper.on(item, lambda: remove_point(keeper, point, reason)))
 
     tools = {"add_point": _add_point, "update_point": _update_point, "merge_points": _merge_points,
              "remove_point": _remove_point,

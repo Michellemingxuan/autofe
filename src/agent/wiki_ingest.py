@@ -127,7 +127,10 @@ How to work:
    the subdomain, with its index, if it is new). finish refuses while a tagged
    item has no edit in its area - unless you give a reason for it in skipped
    ("2: kp-0012 says it already").
-9. finish with a commit message: one line on what changed and why.
+9. Say which item each edit folds in: every editing tool takes item - the
+   item's number as listed below (item=3); 0 for an edit of your own, a link or
+   tidying. The update history shows which item made which change.
+10. finish with a commit message: one line on what changed and why.
 """
 
 SUMMARISE = """You keep the page that says what the cases of `{domain}` teach
@@ -301,7 +304,7 @@ def _ingest(cfg: Any, root: Path, keep: Callable[[Keeper, str], None] | None,
                 record["edits"] = keeper.edits
                 message = keeper.message or f"Ingest raw/{name}"
                 lines = ([f"  * {e['op']} `{e['page']}`" + (f" - {e['note']}" if e.get("note") else "")
-                          for e in keeper.edits]
+                          + (f" (item {e['item']})" if e.get("item") else "") for e in keeper.edits]
                          + [f"  * made `domains/{d}/cases/summary` again" for d in cases]
                          + [f"  * item {n} left out: {why}" for n, why in keeper.skipped.items()])
                 if keeper.skipped:

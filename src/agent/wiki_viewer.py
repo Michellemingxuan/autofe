@@ -6,9 +6,8 @@ and ideation on it.
                           failed ...), its raw file or source, the pages it touched
     /wiki/commit/<rev>    one update as a figure: the raw material on the left, item
                           by item with its tags; the wiki pages it changed on the
-                          right, a card each with the change; a line from each item
-                          to each page, labelled with the keeper's operation - then
-                          the full diff
+                          right, a card each with its diff, scrolling; a line from each item
+                          to each page, labelled with the keeper's operation
     /wiki/ideate          how an idea comes out of an engine, the wiki and the
                           model's reasoning: the engine's reach, the routing, the
                           search, the ideas with the points they stand on
@@ -170,16 +169,6 @@ _OPS = {"point_added": "+ add_point", "points_merged": "⇄ merge_points", "poin
 _RANK = ["created", "points_merged", "point_updated", "point_removed", "point_added", "changed", "added",
          "deleted", "moved", "removed"]
 _HEX = {"t-g": "#16a34a", "t-p": "#7c3aed", "t-a": "#ea580c", "t-b": "#2563eb", "t-r": "#dc2626", "": "#94a3b8"}
-_FRONT = re.compile(r"^(---\s*$|[a-z_]+:\s)")
-_KP = re.compile(r"^(\s*)- \[(kp-\d+)\](?: \((\+\d+/-\d+)\))? ?")
-
-
-def _plain(line: str) -> str:
-    """A diff line as a card shows it: a point's id and counts up front, no bullet."""
-    line = _KP.sub(lambda m: m.group(2) + (f" ({m.group(3)})" if m.group(3) else "") + " · ", line)
-    return re.sub(r"^\s*[-*] ", "• ", line).replace("**", "").strip()
-
-
 def _added(f: dict[str, Any]) -> str:
     return "\n".join(t for k, _, _, t in f["rows"] if k == "a")
 
@@ -195,44 +184,21 @@ def _close(item_words: set[str], f: dict[str, Any]) -> bool:
     return False
 
 
-def _snippet(f: dict[str, Any], case: bool) -> tuple[list[tuple[str, str]], int]:
-    """What a page card shows of its change - (kind, line) pairs, kind '', 'a', 'd'
-    or a label - and how many changed lines it leaves out."""
-    if "new file" in f["note"]:
-        text = _added(f)
-        body = text.split("\n---", 1)[-1] if text.startswith("---") else text
-        if case:
-            out = []
-            for sec in ("Key points", "Patterns"):
-                m = re.search(rf"^## {sec}\s*\n+((?:.+\n?)+?)(?:\n|$)", body, re.M)
-                first = next((ln for ln in (m.group(1).splitlines() if m else []) if ln.strip()), "")
-                if first:
-                    out.append((sec, _plain(first)))
-            if out:
-                return out, 0
-        lines: list[str] = []
-        for ln in body.splitlines():
-            if ln.startswith("  ") and lines:
-                lines[-1] += " " + ln.strip()
-            elif ln.strip() and not ln.startswith("#"):
-                lines.append(ln)
-        return [("a", _plain(ln)) for ln in lines[:3]], max(0, len(lines) - 3)
-    rows: list[tuple[str, str]] = []
-    for k, _, _, t in f["rows"]:
-        if k == "h" or not t.strip() or _FRONT.match(t):
-            continue
-        if t.startswith("  ") and rows and rows[-1][0] == k:       # a point's next line: one line
-            rows[-1] = (k, rows[-1][1] + " " + t.strip())
-        else:
-            rows.append((k, t))
-    changed = [i for i, (k, _) in enumerate(rows) if k in ("a", "d")]
-    if not changed:
-        return [], 0
-    first = changed[0]
-    out = [("", _plain(rows[first - 1][1]))] if first > 0 and rows[first - 1][0] == "" else []
-    shown = changed[:4]
-    out += [(rows[i][0], _plain(rows[i][1])) for i in shown]
-    return out, len(changed) - len(shown)
+def _diff_table(f: dict[str, Any], width: int = 38) -> str:
+    """A file's rows as a table: old and new line numbers, then the line."""
+    rows = "".join(
+        f"<tr class='{k}'><td class='n'>{o}</td><td class='n'>{n}</td>"
+        f"<td class='c'>{'+' if k == 'a' else '-' if k == 'd' else ' ' if k == '' else ''}"
+        f"{escape(text)}</td></tr>" for k, o, n, text in f["rows"])
+    return (f"<table class='diff'><colgroup><col style='width:{width}px'><col style='width:{width}px'>"
+            f"<col></colgroup>{rows}</table>")
+
+
+def _page_of(edit: dict[str, Any]) -> str:
+    """The page an edit left changed: a moved page where it went."""
+    if edit["op"] == "moved" and str(edit.get("note", "")).startswith("to "):
+        return edit["note"][3:]
+    return edit["page"]
 
 
 def update(wiki: Path, c: dict[str, Any], files: list[dict[str, Any]]) -> dict[str, Any]:
@@ -253,13 +219,20 @@ def update(wiki: Path, c: dict[str, Any], files: list[dict[str, Any]]) -> dict[s
         text = _git(wiki, "show", f"{c['full']}:raw/{c['source']}")
         meta, found = raw_items(text)
         state = json.loads(_git(wiki, "show", f"{c['full']}:raw/.ingested.json") or "{}")
-        for e in state.get(c["source"], {}).get("edits", []):
-            ops.setdefault(f"{e['page']}.md", []).append(e["op"])
+        made = state.get(c["source"], {}).get("edits", [])
+        for e in made:
+            ops.setdefault(f"{_page_of(e)}.md", []).append(e["op"])
+        # The keeper names the item each edit folds in; older ingests did not, and
+        # their links are read from the items' tags and words instead.
+        exact = any(e.get("item") for e in made)
+        at = {f["name"]: j for j, f in enumerate(pages)}
         log = next((_added(f) for f in files if f["name"] == "log.md"), "")
         left_out = dict(re.findall(r"item (\d+) left out: (.*)", log))
         digest = hashlib.sha256(text.encode()).hexdigest()
         head = {"eyebrow": f"Raw material · wiki/raw/{c['source']}", "name": c["source"].rsplit("/", 1)[-1],
-                "badge": f"sha256: {digest[:4]}…{digest[-4:]}", "origin": meta.get("source", "")}
+                "badge": f"sha256: {digest[:4]}…{digest[-4:]}", "origin": meta.get("source", ""),
+                "inferred": "" if exact else "This ingest predates edits named by their item: its "
+                                             "links are read from the items' tags and words."}
         cycle = ["t-g", "t-p", "t-b"]
         for n, i in enumerate(found):
             tone = "t-a" if i.kind == "case" else "" if i.kind == "note" else cycle[n % 3]
@@ -268,6 +241,16 @@ def update(wiki: Path, c: dict[str, Any], files: list[dict[str, Any]]) -> dict[s
             items.append({"badge": label, "tone": tone,
                           "text": " ".join(re.sub(r"(?m)^\s*[-*] ", "• ", i.text).split()),
                           "note": f"left out: {left_out[str(i.n)]}" if str(i.n) in left_out else ""})
+            if exact:
+                by: dict[int, list[str]] = {}
+                for e in made:
+                    j = at.get(f"{_page_of(e)}.md")
+                    if e.get("item") == i.n and j is not None:
+                        by.setdefault(j, []).append(e["op"])
+                edges += [{"s": n, "d": j, "tone": tone, "label": _OPS.get(op, op), "exact": True}
+                          for j, these in by.items()
+                          for op in [min(these, key=lambda o: _RANK.index(o) if o in _RANK else 99)]]
+                continue
             if i.kind == "case" and i.case_id:
                 mine = [j for j, f in enumerate(pages)
                         if f["name"].rsplit("/", 1)[-1].lower() == f"{i.case_id.lower()}.md"]
@@ -328,8 +311,8 @@ def update(wiki: Path, c: dict[str, Any], files: list[dict[str, Any]]) -> dict[s
         name = f["name"]
         at = f"{c['full']}^" if "deleted" in f["note"] else c["full"]
         meta, _ = frontmatter(_git(wiki, "show", f"{at}:{name}"))
-        case = "/cases/" in name and not name.endswith("/summary.md")
         these = ops.get(name, [])
+        moved = re.search(r"rename from (\S+)", f["note"])
         if "deleted" in f["note"]:
             badge = ("Deleted", "t-r")
         elif name.endswith("/cases/summary.md"):
@@ -338,15 +321,17 @@ def update(wiki: Path, c: dict[str, Any], files: list[dict[str, Any]]) -> dict[s
             badge = ("Created", "t-a")
         elif "points_merged" in these:
             badge = ("Merged", "t-p")
+        elif moved:
+            badge = ("Moved", "t-b")
         elif c["kind"] == "eval" and not name.startswith("experiments/"):
             badge = ("Counts updated", "t-b")
         elif c["kind"] == "eval":
             badge = ("Revised", "t-p")
         else:
             badge = ("Modified", "t-g")
-        lines, more = _snippet(f, case)
         cards.append({"path": name.removeprefix("domains/"), "title": meta.get("title") or name.rsplit("/", 1)[-1],
-                      "badge": badge, "lines": lines, "more": more, "regen": name.endswith("/cases/summary.md"),
+                      "badge": badge, "file": f,
+                      "moved": moved.group(1).removeprefix("domains/") if moved else "", "regen": name.endswith("/cases/summary.md"),
                       "linked": any(e["d"] == j for e in edges)})
     # Cards in the order of the items that reach them; a summary after its cases.
     first = {j: min((e["s"] for e in edges if e["d"] == j and not e.get("regen")), default=99)
@@ -385,25 +370,19 @@ CSS = """
   box-shadow: 0 1px 3px rgba(15,23,42,.06), 4px 4px 0 -1px #eef2f6; }
 .pg.regen { border: 1.5px dashed #f0b27a; box-shadow: none; } .pg.unlinked { opacity: .82; }
 .pg .p1 { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.pg .nb { display: flex; align-items: center; gap: 8px; font: 600 12px var(--mono); white-space: nowrap; }
+.pg .nb .add { color: var(--g); } .pg .nb .del { color: var(--r); margin-right: 4px; }
 .pg .path { font: 12px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
 .pg .badge { font-size: 11.5px; font-weight: 600; border-radius: 6px; }
 .pg h3 { font-size: 15px; margin: 6px 0 10px; font-weight: 650; }
-.pg .chg { background: #f8fafc; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
-.pg .ln { font: 12px/1.55 var(--mono); padding: 3px 8px; border-radius: 6px; color: var(--muted); overflow-wrap: anywhere; }
-.pg .ln.a { background: var(--gbg); border: 1px solid var(--gbd); color: #14532d; }
-.pg .ln.d { background: var(--rbg); border: 1px solid var(--rbd); color: var(--r); text-decoration: line-through; }
-.pg .ln.k { font-family: var(--sans); font-size: 13px; color: var(--ink2); } .pg .ln.k b { font-weight: 650; }
-.pg .ln.k b.kp { color: var(--b); } .pg .ln.k b.pt { color: #9a3412; }
-.pg .more { font-size: 12px; color: var(--muted); padding: 0 8px; } .pg .lone { font-size: 12px; color: var(--muted); margin-top: 6px; }
+.pg .chg { border: 1px solid var(--line); border-radius: 10px; max-height: 340px; overflow: auto; background: var(--panel); }
+.pg .chg table.diff { font-size: 11.5px; line-height: 19px; } .pg .chg table.diff td.n { width: 38px; padding: 0 6px; }
+.pg .from { font-size: 12px; color: var(--muted); margin: -4px 0 8px; } .pg .lone { font-size: 12px; color: var(--muted); margin-top: 6px; }
 svg.edges { position: absolute; inset: 0; pointer-events: none; z-index: 0; overflow: visible; }
 .labels { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
 .elabel { position: absolute; transform: translate(-50%, -50%); font: 600 11.5px var(--mono); background: #fff;
   border: 1.5px solid currentColor; border-radius: 999px; padding: 2px 10px; white-space: nowrap; }
-.fulldiff details.file { border: 1px solid var(--line); border-radius: 10px; margin: 0 0 10px; overflow: hidden; background: var(--panel); }
-.fulldiff summary { list-style: none; cursor: pointer; display: flex; justify-content: space-between; padding: 9px 14px;
-  background: #fbfcfd; font: 12px var(--mono); } .fulldiff summary::-webkit-details-marker { display: none; }
-.fulldiff .add { color: var(--g); } .fulldiff .del { color: var(--r); }
-table.diff { border-collapse: collapse; width: 100%; font: 12px/20px var(--mono); table-layout: fixed; border-top: 1px solid var(--line); }
+table.diff { border-collapse: collapse; width: 100%; font: 12px/20px var(--mono); table-layout: fixed; }
 table.diff td { padding: 0 10px; vertical-align: top; } table.diff td.n { width: 50px; text-align: right; color: var(--muted); user-select: none; }
 table.diff td.c { white-space: pre-wrap; overflow-wrap: anywhere; }
 table.diff tr.a td.c { background: #e6ffec; } table.diff tr.a td.n { background: #ccffd8; }
@@ -544,7 +523,6 @@ def register(app: Flask, page: Callable[..., str], wiki: Path, runs_dir: Path, c
         if c is None:
             abort(404, f"no commit {rev}")
         files = _diff_files(_git(wiki, "show", "--format=", "-M", "-U3", c["full"]))
-        files.sort(key=lambda f: _bookkeeping(f["name"]))
         u = update(wiki, c, files)
         title, summary = headline(c)
         st, tone = status(c)
@@ -561,19 +539,17 @@ def register(app: Flask, page: Callable[..., str], wiki: Path, runs_dir: Path, c
             regen_dot = any(e.get("regen") and j in (e["s"], e["d"]) for e in u["edges"])
             into = [e for e in u["edges"] if e["d"] == j and not e.get("regen")]
             tone = _HEX[into[0]["tone"]] if into else "#94a3b8"
-            lines = "".join(
-                f"<div class='ln k'><b class='{'kp' if kind == 'Key points' else 'pt'}'>{escape(kind)}:</b> "
-                f"{escape(text)}</div>" if kind not in ("", "a", "d") else
-                f"<div class='ln {kind}'>{'+ ' if kind == 'a' else '− ' if kind == 'd' else ''}{escape(text)}</div>"
-                for kind, text in k["lines"])
-            more = (f"<div class='more'>+{k['more']} more changed line{'s' if k['more'] != 1 else ''} · "
-                    f"<a href='#f{escape(u['pages'][j]['name'])}'>full diff ↓</a></div>" if k["more"] else "")
             return (f"<div class='pg{' regen' if k['regen'] else ''}{'' if k['linked'] else ' unlinked'}' data-j='{j}'>"
                     + (f"<span class='dot in' style='color:{tone}'></span>" if into else "")
                     + (f"<span class='dot right' style='color:{_HEX['t-a']}'></span>" if regen_dot else "")
-                    + f"<div class='p1'><span class='path'>{escape(k['path'])}</span>{badge(*k['badge'])}</div>"
+                    + f"<div class='p1'><span class='path'>{escape(k['path'])}</span><span class='nb'>"
+                    + (f"<span class='add'>+{k['file']['add']}</span> <span class='del'>−{k['file']['del']}</span>"
+                       if k["file"]["rows"] else "")
+                    + f"{badge(*k['badge'])}</span></div>"
                     f"<h3>{escape(k['title'])}</h3>"
-                    + (f"<div class='chg'>{lines}{more}</div>" if lines else "")
+                    + (f"<div class='from'>moved from <span class='mono'>{escape(k['moved'])}</span>"
+                       f"{'' if k['file']['rows'] else ' · content unchanged'}</div>" if k["moved"] else "")
+                    + (f"<div class='chg'>{_diff_table(k['file'])}</div>" if k["file"]["rows"] else "")
                     + ("" if k["linked"] else "<div class='lone'>edited by the keeper alongside - links, index</div>")
                     + "</div>")
 
@@ -588,18 +564,9 @@ def register(app: Flask, page: Callable[..., str], wiki: Path, runs_dir: Path, c
             + "<div class='its'>" + "".join(item(n, i) for n, i in enumerate(u["items"])) + "</div></div></div>"
             f"<div><div class='eyebrow'>Affected wiki pages <small>(1 page = 1 card)</small></div><div class='pgs'>"
             + ("".join(card(j) for j in u["order"]) or "<div class='muted'>No wiki page changed.</div>")
-            + "</div></div></div></div>")
-        diffs = []
-        for f in files:
-            rows = "".join(
-                f"<tr class='{k}'><td class='n'>{o}</td><td class='n'>{n}</td>"
-                f"<td class='c'>{'+' if k == 'a' else '-' if k == 'd' else ' ' if k == '' else ''}"
-                f"{escape(text)}</td></tr>" for k, o, n, text in f["rows"])
-            diffs.append(f"<details class='file' id='f{escape(f['name'])}'><summary><span>{escape(f['name'])}"
-                         f"{' · <span class=muted>bookkeeping</span>' if _bookkeeping(f['name']) else ''}</span>"
-                         f"<span><span class='add'>+{f['add']}</span> <span class='del'>−{f['del']}</span></span>"
-                         f"</summary><table class='diff'><colgroup><col style='width:50px'><col style='width:50px'>"
-                         f"<col></colgroup>{rows}</table></details>")
+            + "</div></div></div></div>"
+            + (f"<div class='muted' style='font-size:12px;margin-top:8px'>{escape(h['inferred'])}</div>"
+               if h.get("inferred") else ""))
         body = (f"<div class='eyebrow'><a href='/wiki'>Wiki update records</a> / update</div>"
                 f"<h1>{escape(title)} {badge(st, tone)}</h1>"
                 + (f"<div class='muted' style='max-width:980px'><b style='color:var(--ink2)'>"
@@ -609,11 +576,7 @@ def register(app: Flask, page: Callable[..., str], wiki: Path, runs_dir: Path, c
                   f"<span>commit <span class='mono'>{c['rev']}</span></span>"
                 + (f"<span>parent <a class='mono' href='/wiki/commit/{c['parent']}'>{c['parent']}</a></span>"
                    if c["parent"] else "") + "</div>"
-                + figure
-                + f"<h2>Full diff <span class='muted' style='font-weight:400;font-size:13px'>{len(files)} files · "
-                  f"<span style='color:var(--g)'>+{sum(f['add'] for f in files)}</span> "
-                  f"<span style='color:var(--r)'>−{sum(f['del'] for f in files)}</span></span></h2>"
-                + f"<div class='fulldiff'>{''.join(diffs)}</div>" + _DRAW)
+                + figure + _DRAW)
         return page(title[:60], f"<style>{CSS}</style>{body}", "/wiki")
 
     # ------------------------------------------------------------ ideation
