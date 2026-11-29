@@ -2635,6 +2635,47 @@ def test_the_keeper_adds_changes_and_deletes_parts_of_pages(tmp_path):
     assert [e["op"] for e in k.edits] == ["point_added", "added", "changed", "deleted", "created", "removed"]
 
 
+def test_a_long_page_is_split_by_moving_its_points_with_their_ids_and_counts(tmp_path, monkeypatch):
+    from agent.points import count, points
+    from agent.tools.wiki_tools import Keeper, create_page, kb, move_points, wiki_read
+    from agent.tools.wiki_tools.kb import add_point
+    from agent.wiki import ensure_wiki
+
+    _wiki(tmp_path)
+    ensure_wiki(tmp_path)
+    k = Keeper(tmp_path, "x.md")
+    page = "domains/customer_management/cards/bust_out"
+    texts = ["Cash advances repeated, week after week.", "Payments from a new bank account.",
+             "Spend moves to resellable merchants."]
+    ids = [add_point(k, page, t, section="Signs")["point"] for t in texts]
+    count(tmp_path, {ids[0]: (2, 1)})
+    # Past the limit, a read and an add say the page is long - and how to split it.
+    monkeypatch.setattr(kb, "LONG_POINTS", 2)
+    assert "is long (3 points" in wiki_read(k, page)["long"] and "move_points" in wiki_read(k, page)["long"]
+    assert "long" not in wiki_read(k, "domains/customer_management/cards/index")
+    # Split: a subpage, and the points moved to it as they are - ids, texts, counts.
+    sub = "domains/customer_management/cards/cash_signals"
+    assert create_page(k, sub, "Cash signals", "Cash drawn and moved before a bust-out.",
+                       "# Cash signals\n\nHow the cash moves.")["ok"]
+    moved = move_points(k, ids[:2], sub, section="Signs")
+    assert moved["ok"] and moved["moved"] == ids[:2]
+    now = points(tmp_path)
+    assert now[ids[0]].page == sub and (now[ids[0]].helpful, now[ids[0]].harmful) == (2, 1)
+    assert now[ids[0]].text == texts[0] and now[ids[2]].page == page
+    assert ids[0] not in (tmp_path / f"{page}.md").read_text()
+    assert [e["op"] for e in k.edits[-2:]] == ["points_moved", "points_moved"]
+    # Not onto an index, not where it is already, not beside a point that says it.
+    assert "index" in move_points(k, [ids[2]], "domains/customer_management/cards/index")["error"]
+    assert f"on {sub} already" in move_points(k, [ids[0]], sub)["error"]
+    other = "domains/fraud/takeover/signals"
+    assert create_page(k, other, "Takeover signals", "s", "# Takeover signals\n\n## Signs\n\n"
+                                                          "- Payments from a new bank account, days after.")["ok"]
+    twin = next(p.id for p in points(tmp_path).values() if p.page == other)
+    refused = move_points(k, [twin], page)
+    assert refused["like"] == ids[1] and "merge_points them instead" in refused["error"]
+    assert points(tmp_path)[twin].page == other                         # refused: nothing moved
+
+
 def test_each_raw_file_is_one_commit_and_the_keeper_restores_and_reverts_from_history(tmp_path):
     from agent.wiki import git, pages
     from agent.wiki_ingest import CasesSummary, ingest, pending

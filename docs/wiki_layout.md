@@ -140,7 +140,7 @@ written yet and the eight pages most like it, and edits the wiki as an editor:
 | Tool | What it does |
 |---|---|
 | `wiki_search`, `wiki_read` | find pages; read one as a file, frontmatter included |
-| `add_point`, `update_point`, `merge_points`, `remove_point` | knowledge points as deltas: ids, dedupe and counts are the harness's |
+| `add_point`, `update_point`, `merge_points`, `remove_point`, `move_points` | knowledge points as deltas: ids, dedupe and counts are the harness's |
 | `create_page` | a page no page covers; a case is named by its case id |
 | `add_to_page` | add text after a passage of a page, or at its end |
 | `change_in_page` | replace one passage - frontmatter lines too |
@@ -208,8 +208,15 @@ on subpages, in a case's Key points and Patterns (its Findings are facts) and on
 
 Updates are deltas merged by code: `add_point` (refused, with the twin's id, when
 a point of the same area says it already - grow-and-refine), `update_point` (same
-id and counts), `merge_points` (counts summed), `remove_point`. A passage edit
-that would change a point, or add a bullet as text, is refused.
+id and counts), `merge_points` (counts summed), `remove_point`, `move_points`
+(to another page, id and counts kept; refused beside a point that says it). A
+passage edit that would change a point, or add a bullet as text, is refused.
+
+As the wiki grows, the keeper keeps it searchable by words: one name per concept,
+its other names on the point ("**Chronic underpayment** (also: low paydown) -
+...") or in a page's first line, never a second point under another name; and a
+page past 30 points or 8,000 characters - `wiki_read` and `add_point` say so - is
+split by concept into subpages, its points moved with `move_points`.
 
 ## Raw materials
 

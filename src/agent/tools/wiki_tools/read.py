@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from agent.tools.wiki_tools.kb import too_long
 from agent.tools.wiki_tools.keeper import Keeper
 from agent.wiki import Access, _resolve, pages, search
 
@@ -25,5 +26,6 @@ def wiki_read(keeper: Keeper, page: str) -> dict[str, Any]:
     text = keeper.path(pid).read_text()
     return {"ok": True, "page": pid, "text": text[:READ_CHARS],
             **({"truncated": True} if len(text) > READ_CHARS else {}),
+            **({"long": long} if (long := too_long(pid, text)) else {}),
             "links": [{"link": link, "page": _resolve(link, all_pages, all_pages[pid].domain)}
                       for link in all_pages[pid].links]}

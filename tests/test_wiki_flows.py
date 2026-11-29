@@ -148,7 +148,7 @@ def test_a_tagged_raw_file_becomes_points_and_a_case_in_one_commit(wiki):
     assert re.search(r"<div class='chg'><table class='diff'>.*?<tr class='a'><td class='n'></td><td class='n'>\d+</td>"
                      r"<td class='c'>\+- \[kp-0007\]", page) and "Full diff" not in page
     assert re.search(r"signals\.md</span><span class='nb'><span class='add'>\+\d+</span> <span class='del'>−\d+</span>", page)
-    assert "<h1>Ingested raw/q3_reviews.md" in page and "The keeper's message:</b> Q3 reviews" in page
+    assert "<h1>Ingested raw/q3_reviews.md" in page and "The keeper's message" not in page
     records = viewer.get("/wiki").get_data(as_text=True)
     assert "Wiki Update Records" in records and "<span class='badge t-g'>Committed</span>" in records
     assert f"href='/wiki/commit/{last['rev']}'" in records and "raw/q3_reviews.md" in records

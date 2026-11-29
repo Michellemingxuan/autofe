@@ -74,6 +74,7 @@ a page to restate them:
 * merge_points - points that say one thing, made one (their counts summed)
 * remove_point - one the material shows wrong; a point evaluations found harmful
   (many - counts, few +) is a candidate to correct or remove
+* move_points - points moved to another page as they are, ids and counts kept
 Prose - an overview, a page's introduction, a case's Findings - is edited as text
 (add_to_page, change_in_page, delete_from_page). Index pages hold no points.
 
@@ -123,14 +124,26 @@ How to work:
 6. Link pages with [[id]] - a domain's or subdomain's name alone links its index -
    and link a new subpage from its subdomain's index.
 7. Write plainly and briefly, for an analyst: what the material teaches, not a copy.
-8. Honour the tags: each tagged item goes in its tagged domain or subdomain (make
+8. One name per concept. When the material calls something the wiki has by another
+   name ("low paydown" for "Chronic underpayment"), keep the wiki's name and add the
+   other to that point with update_point - "**Chronic underpayment** (also: low
+   paydown, minimum-pay slide) - ..." - never a second point or page under it. A
+   page on one concept gives its other names in its first line ("Also called:
+   ..."). A search then finds it by any of its names.
+9. Split a page that grows long: wiki_read and add_point say when one is (past 30
+   points or 8,000 characters). Split it by concept: create_page a subpage for a
+   group of its points that belong together (a title, a summary, a line of
+   introduction), move_points them there, and link the subpage from the page and
+   from its subdomain's index. Never copy points to a new page and remove the old:
+   they would lose their ids and counts.
+10. Honour the tags: each tagged item goes in its tagged domain or subdomain (make
    the subdomain, with its index, if it is new). finish refuses while a tagged
    item has no edit in its area - unless you give a reason for it in skipped
    ("2: kp-0012 says it already").
-9. Say which item each edit folds in: every editing tool takes item - the
+11. Say which item each edit folds in: every editing tool takes item - the
    item's number as listed below (item=3); 0 for an edit of your own, a link or
    tidying. The update history shows which item made which change.
-10. finish with a commit message: one line on what changed and why.
+12. finish with a commit message: one line on what changed and why.
 """
 
 SUMMARISE = """You keep the page that says what the cases of `{domain}` teach

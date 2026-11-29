@@ -165,10 +165,20 @@ def _pages(c: dict[str, Any]) -> list[str]:
 _OPS = {"point_added": "+ add_point", "points_merged": "⇄ merge_points", "point_updated": "✎ update_point",
         "point_removed": "− remove_point", "created": "+ create_page", "added": "+ add_to_page",
         "changed": "✎ change_in_page", "deleted": "− delete_from_page", "moved": "→ move_page",
-        "removed": "− delete_page"}
-_RANK = ["created", "points_merged", "point_updated", "point_removed", "point_added", "changed", "added",
+        "removed": "− delete_page", "points_moved": "→ move_points"}
+_RANK = ["created", "points_merged", "points_moved", "point_updated", "point_removed", "point_added", "changed", "added",
          "deleted", "moved", "removed"]
-_HEX = {"t-g": "#16a34a", "t-p": "#7c3aed", "t-a": "#ea580c", "t-b": "#2563eb", "t-r": "#dc2626", "": "#94a3b8"}
+_HEX = {"t-g": "#16a34a", "t-p": "#7c3aed", "t-a": "#d97706", "t-b": "#2563eb", "t-r": "#dc2626", "": "#94a3b8"}
+# A line and its label take their operation's colour: adding green, editing blue,
+# merging purple, removing red; a move or a regeneration grey.
+_OP_HEX = {"+": _HEX["t-g"], "✎": _HEX["t-b"], "⇄": _HEX["t-p"], "−": _HEX["t-r"]}
+
+
+def _edge_hex(kind: str, e: dict[str, Any]) -> str:
+    """An edge's colour: its operation's - an evaluation's, its verdict's."""
+    return _HEX[e["tone"]] if kind == "eval" else _OP_HEX.get(e["label"][:1], _HEX[""])
+
+
 def _added(f: dict[str, Any]) -> str:
     return "\n".join(t for k, _, _, t in f["rows"] if k == "a")
 
@@ -296,13 +306,18 @@ def update(wiki: Path, c: dict[str, Any], files: list[dict[str, Any]]) -> dict[s
                    "label": "+ lessons" if f["name"].endswith("/lessons.md") else "✎ revise"}
                   for j, f in enumerate(pages) if f["name"].startswith("experiments/")]
     else:
-        head = {"eyebrow": {"run": "Discovery run", "hand": "Edits by hand", "seed": "The seed"}.get(c["kind"], "Commit"),
+        head = {"eyebrow": {"run": "Discovery run", "hand": "Edits by hand", "seed": "The seed"}.get(c["kind"],
+                                                                                         "Direct commit · no raw input"),
                 "name": {"run": f"run {c['source']}", "hand": "outside raw/",
                          "seed": "agent/wiki_seed"}.get(c["kind"], c["rev"]),
                 "badge": "", "origin": ""}
         tone = {"run": "t-p", "hand": "t-b"}.get(c["kind"], "")
-        items.append({"badge": {"run": "RUN", "hand": "BY HAND", "seed": "SEED"}.get(c["kind"], "COMMIT"),
-                      "tone": tone, "text": summary or c["subject"], "note": ""})
+        why = {"seed": "Copied from the seed in the code (src/agent/wiki_seed) - no raw input.",
+               "hand": "Edited straight in the wiki, not ingested from raw/ - no raw input.",
+               "other": "Committed straight to the wiki, not ingested from raw/ - its message is "
+                        "all the input there is."}.get(c["kind"], "")
+        items.append({"badge": {"run": "RUN", "hand": "BY HAND", "seed": "SEED"}.get(c["kind"], "MESSAGE"),
+                      "tone": tone, "text": summary or c["subject"], "note": why})
         edges += [{"s": 0, "d": j, "tone": tone, "label": "+ write-up" if c["kind"] == "run" else "✎ edit"}
                   for j in range(len(pages))]
 
@@ -524,9 +539,8 @@ def register(app: Flask, page: Callable[..., str], wiki: Path, runs_dir: Path, c
             abort(404, f"no commit {rev}")
         files = _diff_files(_git(wiki, "show", "--format=", "-M", "-U3", c["full"]))
         u = update(wiki, c, files)
-        title, summary = headline(c)
+        title, _ = headline(c)
         st, tone = status(c)
-        said = {"raw": "The keeper's message", "run": "The reflection", "eval": "The reflection"}
 
         def item(n: int, i: dict[str, Any]) -> str:
             return (f"<div class='it' data-n='{n}'>{badge(i['badge'], i['tone'])}"
@@ -538,7 +552,7 @@ def register(app: Flask, page: Callable[..., str], wiki: Path, runs_dir: Path, c
             k = u["cards"][j]
             regen_dot = any(e.get("regen") and j in (e["s"], e["d"]) for e in u["edges"])
             into = [e for e in u["edges"] if e["d"] == j and not e.get("regen")]
-            tone = _HEX[into[0]["tone"]] if into else "#94a3b8"
+            tone = _edge_hex(c["kind"], into[0]) if into else _HEX[""]
             return (f"<div class='pg{' regen' if k['regen'] else ''}{'' if k['linked'] else ' unlinked'}' data-j='{j}'>"
                     + (f"<span class='dot in' style='color:{tone}'></span>" if into else "")
                     + (f"<span class='dot right' style='color:{_HEX['t-a']}'></span>" if regen_dot else "")
@@ -554,7 +568,7 @@ def register(app: Flask, page: Callable[..., str], wiki: Path, runs_dir: Path, c
                     + "</div>")
 
         h = u["head"]
-        edges = [{**e, "color": _HEX[e["tone"]]} for e in u["edges"]]
+        edges = [{**e, "color": _edge_hex(c["kind"], e)} for e in u["edges"]]
         figure = (
             f"<div class='canvas' data-edges='{escape(json.dumps(edges))}'><svg class='edges'></svg>"
             f"<div class='labels'></div><div class='cols'><div>"
@@ -569,8 +583,6 @@ def register(app: Flask, page: Callable[..., str], wiki: Path, runs_dir: Path, c
                if h.get("inferred") else ""))
         body = (f"<div class='eyebrow'><a href='/wiki'>Wiki update records</a> / update</div>"
                 f"<h1>{escape(title)} {badge(st, tone)}</h1>"
-                + (f"<div class='muted' style='max-width:980px'><b style='color:var(--ink2)'>"
-                   f"{said.get(c['kind'], 'Message')}:</b> {escape(summary)}</div>" if summary else "")
                 + f"<div class='meta'><span>{escape(c['author'])}</span>"
                   f"<span>{datetime.fromtimestamp(c['ts']):%b %-d, %Y, %H:%M}</span>"
                   f"<span>commit <span class='mono'>{c['rev']}</span></span>"

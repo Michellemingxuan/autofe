@@ -3,7 +3,7 @@ work on the wiki (agent.wiki_ingest runs the keeper, one commit per file).
 
     read      wiki_search · wiki_read                          find pages; read one as a file
     kb        add_point · update_point · merge_points ·        knowledge points as deltas: ids
-              remove_point                                     and counts are the harness's
+              remove_point · move_points                       and counts are the harness's
     edit      create_page · add_to_page · change_in_page ·     add, change or delete a passage;
               delete_from_page · delete_page · move_page       create, delete or move a page
     versions  wiki_history · wiki_diff · wiki_restore ·        git log and show; a page as of a
@@ -25,18 +25,19 @@ from typing import Any
 
 from agent.tools.wiki_tools.edit import (add_to_page, change_in_page, create_page, delete_from_page,
                                          delete_page, move_page)
-from agent.tools.wiki_tools.kb import add_point, merge_points, remove_point, update_point
+from agent.tools.wiki_tools.kb import add_point, merge_points, move_points, remove_point, update_point
 from agent.tools.wiki_tools.keeper import Keeper
 from agent.tools.wiki_tools.read import wiki_read, wiki_search
 from agent.tools.wiki_tools.versions import (finish, wiki_diff, wiki_history, wiki_restore,
                                              wiki_revert)
 
 __all__ = ["Keeper", "TOOLS", "END_TOOL", "for_keeper", "wiki_search", "wiki_read", "add_point",
-           "update_point", "merge_points", "remove_point", "create_page",
+           "update_point", "merge_points", "remove_point", "move_points", "create_page",
            "add_to_page", "change_in_page", "delete_from_page", "delete_page", "move_page",
            "wiki_history", "wiki_diff", "wiki_restore", "wiki_revert", "finish"]
 
 TOOLS = ("wiki_search", "wiki_read", "add_point", "update_point", "merge_points", "remove_point",
+         "move_points",
          "create_page", "add_to_page", "change_in_page",
          "delete_from_page", "delete_page", "move_page", "wiki_history", "wiki_diff",
          "wiki_restore", "wiki_revert", "finish")
@@ -251,6 +252,21 @@ def for_keeper(keeper: Keeper) -> list[Any]:
         """
         return _dump(keeper.on(item, lambda: merge_points(keeper, into, points, text)))
 
+    @function_tool(name_override="move_points")
+    def _move_points(points: list[str], page: str, section: str = "", item: int = 0) -> str:
+        """Move points to another page as they are - their ids, texts and counts kept:
+        to split a long page, or to file a point where it belongs.
+
+        Args:
+            points: their ids, e.g. ["kp-0042", "kp-0043"].
+            page: the page they go to - a subpage or a case; create_page it first if new.
+            section: the ## section they go under, made if missing; a case's are Key
+                points or Patterns. Empty = the end of the page.
+            item: the raw item this edit folds in - its number, as listed; 0 for an
+                edit of your own (a link, tidying).
+        """
+        return _dump(keeper.on(item, lambda: move_points(keeper, points, page, section)))
+
     @function_tool(name_override="remove_point")
     def _remove_point(point: str, reason: str, item: int = 0) -> str:
         """Remove a point the material shows wrong.
@@ -264,7 +280,7 @@ def for_keeper(keeper: Keeper) -> list[Any]:
         return _dump(keeper.on(item, lambda: remove_point(keeper, point, reason)))
 
     tools = {"add_point": _add_point, "update_point": _update_point, "merge_points": _merge_points,
-             "remove_point": _remove_point,
+             "remove_point": _remove_point, "move_points": _move_points,
              "wiki_search": _wiki_search, "wiki_read": _wiki_read, "create_page": _create_page,
              "add_to_page": _add_to_page, "change_in_page": _change_in_page,
              "delete_from_page": _delete_from_page, "delete_page": _delete_page,
