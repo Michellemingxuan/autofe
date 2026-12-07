@@ -156,12 +156,11 @@ def targets_left(session: Session) -> str:
 
 
 def gates(session: Session) -> str:
+    from agent.session import metric_label
+
     p = session.params
-    gates = [f"Gini gain above {p.min_gini_gain:+.4f}"]
-    if p.min_capture_gain is not None:
-        pct = session.ws.cfg.discovery.capture_percent * 100
-        gates.append(f"capture-rate gain (top {pct:g}%) above {p.min_capture_gain:+.4f}")
-    return "; ".join(gates)
+    return "; ".join(f"{metric_label(session.ws, name)} gain above {least:+.4f}"
+                     for name, least in p.screen_metrics.items())
 
 
 def scopes(ws: Any) -> str:
@@ -302,13 +301,13 @@ asks for new ideas - with the board of what worked and what failed in front of y
 
 def _wiki(session: Session) -> str:
     """What the wiki holds that this model may read, and how to use it."""
-    from agent.wiki import access_for, brief_index, ensure_wiki
+    from agent.wiki import brief_index, ensure_wiki
 
     try:
         ensure_wiki()                         # made from the seed on first use
     except (OSError, RuntimeError):           # no git: the pages are read all the same
         pass
-    access = access_for(session.ws.cfg)
+    access = session.access()
     listed = brief_index(access)
     if not listed:
         return ""

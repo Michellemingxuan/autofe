@@ -335,7 +335,7 @@ def for_agent(session: Session, toolset: str | None = None) -> list[Any]:
         from agent import wiki
         from agent.retrieve import retrieve
 
-        out = retrieve(query, engine, wiki.access_for(session.ws.cfg), session.ws.cfg, wiki.WIKI_DIR)
+        out = retrieve(query, engine, session.access(), session.ws.cfg, wiki.WIKI_DIR)
         if out.get("ok"):
             session.emit("wiki_retrieved", engine=engine, query=query, round=session.round + 1,
                          offered=out["offered"], route=out["route"], keywords=out["keywords"],
@@ -355,9 +355,9 @@ def for_agent(session: Session, toolset: str | None = None) -> list[Any]:
             kind: domain, subdomain, page, case, cases_summary, cognitive or experiment.
                 Empty = all.
         """
-        from agent.wiki import access_for, search
+        from agent.wiki import search
 
-        return _dump(search(query, access_for(session.ws.cfg), domain, kind))
+        return _dump(search(query, session.access(), domain, kind))
 
     @function_tool(name_override="wiki_read")
     def _wiki_read(page: str) -> str:
@@ -369,9 +369,9 @@ def for_agent(session: Session, toolset: str | None = None) -> list[Any]:
                 domains/customer_management/cdss_us_sbs/bust_out; a domain's or
                 subdomain's name reads its index.
         """
-        from agent.wiki import access_for, read
+        from agent.wiki import read
 
-        return _dump(read(page, access_for(session.ws.cfg)))
+        return _dump(read(page, session.access()))
 
     tools = {"draw_theme": _draw_theme, "engine": _engine, "wiki_retrieve": _wiki_retrieve,
              "wiki_search": _wiki_search,

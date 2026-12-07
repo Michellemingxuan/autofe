@@ -99,6 +99,16 @@ themes made from the task description, the least explored first, and reads the
 case for its findings. The cases summary is made from the key points and the
 patterns only, not the findings.
 
+A run can be drawn from chosen cases instead (the case picker under Direction;
+`params.cases`): case ids of one subdomain, each with patterns. Its themes are
+those cases' patterns only, one per round, and the subdomain's other case pages
+are held out of it - refused to its reads, searches, retrieval and brief - so its
+ideas come from the chosen cases. The cases summary and the subpages stay open.
+
+The themes made from the task description read the wiki too: the home area's
+pages with their points (no ids or counts) and the other domains' pages in a
+line each - built on what the wiki knows, and reaching past it.
+
 ## Access, per model
 
 Each model has a home - a subdomain; every other subdomain is a cross-domain. Set

@@ -4,8 +4,8 @@ The feature's script runs out of process (``agent.execution``); its column is
 then handed to the discovery screen (``discovery.screen.Screener``), whose
 guards (``discovery.guards``: finite values, no spikes, not redundant with a
 base column) run before the fit. The analyst's gates decide what is verified:
-the Gini gain must clear ``min_gini_gain`` and, when set, the capture-rate gain
-must clear ``min_capture_gain``.
+each of the run's screen metrics (``screen_metrics``: Gini and capture rate by
+default, or any registered metric of the task) must gain more than its minimum.
 
 Before the fit, the cheap checks (``agent.checks``), each in milliseconds:
 
@@ -27,6 +27,7 @@ order (``work_next``), where it now draws low and comes later.
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 from collections import Counter
@@ -36,7 +37,9 @@ import pandas as pd
 
 from agent._child import _schema, is_parts
 from agent.board import idea_for, idea_of, order_ideas, round_board, session_ideas  # noqa: F401 - idea_of, for callers
+from agent.aggregates import linkage_time_column
 from agent.checks import code_fingerprint, model_checks, nearest_meaning
+from agent.complexity import construction
 from agent.execution import check_code, check_loops
 from agent.memory import earlier_features, save_values, same_feature
 from agent.model_history import history_of
@@ -45,6 +48,8 @@ from agent.tools.ideas import ideas_needed
 from agent.tools.linkage import ensure_linked
 
 __all__ = ["screen_feature"]
+
+log = logging.getLogger(__name__)
 
 
 def screen_feature(session: Session, name: str, description: str, level: str,
@@ -129,8 +134,10 @@ def screen_feature(session: Session, name: str, description: str, level: str,
                                 for k in ("source", "period", "time_column", "rule", "window_days",
                                           "key", "description", "code") if k in session.aggregates[a]}
                             for a in summarised},
+             # how the feature is constructed, from its code (agent.complexity)
+             "complexity": _complexity(session, code, used, summarised),
              "delta": None, "base_score": None, "candidate_score": None,
-             "capture_gain": None, "coverage": None, "verified": False, "reason": ""}
+             "capture_gain": None, "gains": {}, "coverage": None, "verified": False, "reason": ""}
 
     if not run.ok:
         entry["reason"] = f"script failed: {run.short_error}"
@@ -160,8 +167,9 @@ def screen_feature(session: Session, name: str, description: str, level: str,
             entry.update(delta=screened.delta, base_score=screened.base_score,
                          candidate_score=screened.candidate_score,
                          capture_gain=screened.extras.get("capture_delta"))
+            entry["gains"] = _gains(screened, p.screen_metrics) if screened.ok else {}
             entry["reason"] = (screened.error or "screen failed") if not screened.ok \
-                else _below_gates(entry, p)
+                else _below_gates(session, entry, p)
             entry["verified"] = screened.ok and not entry["reason"]
 
     session.ledger.append(entry)
@@ -179,7 +187,7 @@ def screen_feature(session: Session, name: str, description: str, level: str,
              "gini_gain": entry["delta"], "capture_gain": entry["capture_gain"],
              "coverage": entry["coverage"], "reason": entry["reason"],
              "checks": {k: v for k, v in entry["checks"].items() if v is not None},
-             "gates": {"min_gini_gain": p.min_gini_gain, "min_capture_gain": p.min_capture_gain},
+             "gains": entry["gains"], "gates": dict(p.screen_metrics),
              "budget": session.budget()}
     if run.ok is False:
         reply["stdout"] = run.stdout
@@ -275,6 +283,29 @@ def _history_twin(name: str, description: str, past: list[dict[str, Any]],
     limit = session.ws.cfg.agent.checks.same_meaning
     near, overlap = nearest_meaning(f"{name} {description}", past)
     return near if near is not None and limit is not None and overlap >= limit else None
+
+
+def _complexity(session: Session, code: str, used: list[str],
+                summarised: list[str]) -> dict[str, Any] | None:
+    """The construction counts of a feature (agent.complexity). The columns it could
+    read come from the data: base columns, each source's file, each aggregate's
+    output. Information only - a count that cannot be made is None, never a refusal."""
+    ws = session.ws
+    try:
+        columns, placing = list(ws.base_features), [ws.id_col]
+        for source in used:
+            columns += ws.source_columns(source)
+            if (time_column := linkage_time_column(ws.linkage_code(source) or "")):
+                placing.append(time_column)
+        specs = {name: session.aggregates[name] for name in summarised}
+        for spec in specs.values():
+            if spec.get("time_column"):
+                placing.append(spec["time_column"])
+            columns += _schema(str(spec["path"]))
+        return construction(code, columns, sources=used, aggregates=specs, placing=placing)
+    except Exception:                                # noqa: BLE001 - a count, not a check
+        log.warning("complexity count failed for a feature script", exc_info=True)
+        return None
 
 
 def _built(entry: dict[str, Any]) -> bool:
@@ -383,12 +414,28 @@ def _frames(session: Session, used: list[str]) -> dict[str, list[str]]:
     return out
 
 
-def _below_gates(entry: dict[str, Any], p: Any) -> str:
+def _gains(screened: Any, chosen: dict[str, float]) -> dict[str, float | None]:
+    """Each chosen metric's gain on the screen - for an error, its fall."""
+    from validation.plugins import improvement
+
+    out: dict[str, float | None] = {}
+    for name in chosen:
+        if name == "adj_gini":
+            gain = screened.delta
+        else:
+            base, cand = (screened.extras.get(f"{name}_base"), screened.extras.get(f"{name}_candidate"))
+            gain = None if base is None or cand is None else improvement(name, base, cand)
+        out[name] = None if gain is None or gain != gain else float(gain)    # NaN: no value
+    return out
+
+
+def _below_gates(session: Any, entry: dict[str, Any], p: Any) -> str:
     """The analyst's gates, in words, for the first one the feature misses."""
-    if entry["delta"] <= p.min_gini_gain:
-        return f"Gini gain {entry['delta']:+.4f} is not above {p.min_gini_gain:+.4f}"
-    gain = entry["capture_gain"]
-    if p.min_capture_gain is not None and (gain is None or gain <= p.min_capture_gain):
-        shown = "n/a" if gain is None else f"{gain:+.4f}"
-        return f"capture-rate gain {shown} is not above {p.min_capture_gain:+.4f}"
+    from agent.session import metric_label
+
+    for name, least in p.screen_metrics.items():
+        gain = entry["gains"].get(name)
+        if gain is None or gain <= least:
+            shown = "n/a" if gain is None else f"{gain:+.4f}"
+            return f"{metric_label(session.ws, name)} gain {shown} is not above {least:+.4f}"
     return ""

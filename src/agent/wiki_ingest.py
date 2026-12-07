@@ -40,6 +40,7 @@ from pydantic import BaseModel, Field
 
 from agent.tools.wiki_tools import END_TOOL, Keeper, for_keeper
 from agent.tools.wiki_tools.keeper import one_line
+from agent import wiki as _wiki
 from agent.wiki import (WIKI_DIR, WRITE_LOCK, Access, _resolve, ensure_wiki, frontmatter, git, index, pages,
                         search, sections)
 
@@ -115,7 +116,8 @@ How to work:
    that field's domain and is linked from the subdomains it bears on.
 4. Each specific case the material describes - a customer or an account that was
    reviewed - is a case page of its own, named by its case id. A case has one page
-   only: new material on a known case edits its page, and a case found to belong to
+   only: a case with no page gets one (create_page), new material on a known case
+   updates its page (listed under "The cases' pages"), and a case found to belong to
    another subdomain is moved there (move_page), keeping its id. Link it as [[<case id>]].
    A pattern the material gives without a case id goes on a subpage, not in cases/.
    Keep names, addresses and card numbers out of every page; the ids are enough.
@@ -179,8 +181,9 @@ def _state(root: Path) -> dict[str, Any]:
     return json.loads(path.read_text()) if path.exists() else {}
 
 
-def pending(root: Path = WIKI_DIR) -> list[Path]:
+def pending(root: Path | None = None) -> list[Path]:
     """The raw files not ingested in their current version."""
+    root = root or _wiki.WIKI_DIR
     raw, done = Path(root) / "raw", _state(Path(root))
     if not raw.exists():
         return []
@@ -237,9 +240,19 @@ def _prompt(root: Path, name: str, text: str, keeper: Keeper | None = None) -> s
     listed = "\n".join(f"* `{r['page']}` - {r['title']}: {r['summary']}" for r in near) or "(none)"
     source = f" (source: {meta['source']})" if meta.get("source") else ""
     body = "\n\n".join(describe(i) for i in found)
+    # Each case: its page to update, or the page to create - a case has one page.
+    have = {p.case_id.lower(): p.id for p in all_pages.values() if p.kind == "case"}
+    cases = "\n".join(
+        f"* item {i.n}, case {i.case_id}: " + (
+            f"update its page `{have[i.case_id.lower()]}`" if i.case_id.lower() in have
+            else "no page yet - create `domains/"
+                 + next((t for t in i.tags if "/" in t and t not in i.problems()), "<domain>/<subdomain>")
+                 + f"/cases/{i.case_id}`")
+        for i in found if i.kind == "case" and i.case_id)
     return (f"Subdomains: {', '.join(domains) or 'none yet'}. Linked but not written yet: "
             f"{', '.join(unwritten) or 'none'}.\n\nThe pages most like the material:\n{listed}"
-            f"\n\nThe raw material, raw/{name}{source} - {len(found)} item(s):\n\n{body[:RAW_CHARS]}")
+            + (f"\n\nThe cases' pages:\n{cases}" if cases else "")
+            + f"\n\nThe raw material, raw/{name}{source} - {len(found)} item(s):\n\n{body[:RAW_CHARS]}")
 
 
 def _summarise_cases(root: Path, domain: str,
@@ -277,11 +290,12 @@ def _log(root: Path, lines: list[str]) -> None:
         out.write(f"\n## {time.strftime('%Y-%m-%d %H:%M')}\n\n" + "\n".join(lines) + "\n")
 
 
-def ingest(cfg: Any, root: Path = WIKI_DIR,
+def ingest(cfg: Any, root: Path | None = None,
            keep: Callable[[Keeper, str], None] | None = None,
            summarise: Callable[[str, str, str], CasesSummary] | None = None) -> list[dict[str, Any]]:
     """Ingest every pending raw file, one commit each; what each became. ``keep`` and
     ``summarise`` stand in for the model calls (tests)."""
+    root = root or _wiki.WIKI_DIR
     with WRITE_LOCK:                          # not while an experiment page is written
         return _ingest(cfg, Path(root), keep, summarise)
 

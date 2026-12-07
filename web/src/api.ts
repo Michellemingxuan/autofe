@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type {
   BaseModelCard, BoardRow, EvalResult, InferenceDetail, InferenceSummary, LlmCall, LlmCallFull,
   EvalSummary, Ev, Params, PathCheck, PoolFeature, QueuedRun, RequestItem, RunSummary, SetupView, Source, TargetCases,
-  ThemePool, Workspace,
+  ThemePool, WikiCase, Plugins, Preliminary, Workspace,
 } from './types'
 
 // Every backend route the UI uses, in the order of the journey. The server's
@@ -42,6 +42,10 @@ export const api = {
   resetSetup: () => post<SetupView>('/api/setup/reset'),
   checkPaths: (paths: string[]) => post<PathCheck>('/api/setup/check', { paths }),
   themes: () => call<ThemePool>('/api/themes'),
+  cases: () => call<WikiCase[]>('/api/cases'),
+  plugins: () => call<Plugins>('/api/plugins'),
+  preliminary: (keys: string[], bin = 30, window = 365) =>
+    post<Preliminary>('/api/preliminary', { keys, bin, window }),
   makeThemes: () => post<ThemePool>('/api/themes'),
   upload: async (kind: string, file: File) => {
     // Multipart, so not through `call`, which sends JSON.

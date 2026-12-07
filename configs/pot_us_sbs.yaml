@@ -1,0 +1,246 @@
+# pot_us_sbs - internal use case, run in the private environment: a ugboost
+# (uplift) regression of the average daily balance over months 1-12 on a
+# treatment amount; kept here as the template for a ugboost use case.
+#
+#   1. put the splits in data/pot_us_sbs/ (train = the training extract, valid =
+#      oos, test = oot) and the screen samples beside them; fill in the TODOs
+#   2. pip install ugboost aida_ml_metrics   (the private index)
+#   3. python -m agent.server -c configs/pot_us_sbs.yaml
+
+run:
+  name: pot_us_sbs
+  output_dir: outputs
+  seed: 42
+  n_jobs: 1
+  backend: loky
+  log_level: INFO
+  gates: open              # open | enforce - measure everything while we learn the data
+
+data:
+  paths:
+    train: data/pot_us_sbs/train.csv
+    valid: data/pot_us_sbs/oos.csv
+    test:  data/pot_us_sbs/oot.csv
+  target: avg_adb1_12                 # average daily balance, months 1-12
+  treatment: acct_dfc_amt_cas         # ugboost's treatment: beside the features, never one
+  id_cols: [cust_id_new]              # TODO: the model id column of the extracts
+  id_format: "TODO: e.g. <customer_id>_<dt>; dt is the as-of date as YYYYMMDD"
+  missing_values: ["null", ""]
+  missing_indicators:
+    enabled: false
+    scope: candidates
+    min_missing_rate: 0.01
+    suffix: _is_missing
+    treat_as: new
+  weight_col: null
+
+features:
+  base:                               # adb_40_vars
+    - acct_adb_total_mth01_amt
+    - acct_avg_adb_6mo_am
+    - acct_avg_paydown_6mth
+    - acct_avg_spnd_6m_amt
+    - acct_bill_bal_6m_ramp_up_am
+    - acct_loc_bal_mth01_amt
+    - acct_loc_rvlv_util_rt
+    - acct_max_bal_12m_amt
+    - acct_tenure_mnths_ct
+    - cust_avg_adb_prev_6mo_am
+    - cust_avg_lend_util_3mths
+    - cust_avg_remit_06m_amt
+    - cust_bus_core_b2b_spend_pct
+    - cust_bus_csbs_expsr_smart_revn_rt
+    - cust_bus_intr_extnl_trd_tot_debt_am
+    - cust_cas_debt_pymcpty_tm_inc
+    - cust_cas_lst_cyc_cut_rvlv_rt
+    - cust_cas_wt_expsr
+    - cust_customer_max_tenure
+    - cust_daily_age_adj
+    - cust_gr_sale_am
+    - cust_inp_ad_home_val_am
+    - cust_intr_extnl_pymt_bal_rt
+    - cust_min_due_12mo_avg
+    - cust_mo_mtge_pymt_princ_rt
+    - cust_rvlv_expsr_to_avg_6_mo_remit_rt
+    - cust_rvlv_mo_12mo_ct
+    - cust_small_bus_extnl_rvlv_trd_avg_util_rt
+    - cust_sow_rvlv_index
+    - cust_tot_act_acct_ct
+    - cust_tot_act_lend_acct_ct
+    - cust_tot_bal_op_fin_trd_6m_amt
+    - cust_tot_bal_to_lmt_6mo_rt
+    - cust_tot_intrnl_extrnl_rev_bal
+    - cust_tot_lend_bal_mth01_amt
+    - cust_tot_lend_line_amt
+    - cust_tot_one_exposr
+    - gam_sow_max_loc_trans_bal_amt
+    - gam_sow_pref_rv_trd_apr_rt
+    - gam_tot_non_rv_bal_amt
+  new: []
+  new_prefix: null
+  exclude: []
+
+# The use case's own metrics (and any statistic or model family): aida_ml_metrics'
+# regression Gini, accuracy and accuracy deviation, measured beside the built-in Gini and capture.
+plugins: [usecases/pot_us_sbs/metrics.py]
+
+discovery:
+  enabled: true
+  strategy: caafe
+  # TODO: say what the balance model is for and what a good feature adds.
+  task_description: "Generate novel, economically and behaviorally meaningful features for the US SBS balance model that add predictive information on a customer's average daily balance over the next 12 months (avg_adb1_12) and on how it responds to the treatment amount (acct_dfc_amt_cas), as measured by the gain in Gini over the base model."
+  task_context_path: data/pot_us_sbs/task_context.md      # git-ignored; the prompt reads it
+  additional_data:
+    dir: data/pot_us_sbs/additional_data
+    linkage_dir: data/pot_us_sbs/linkage
+    scopes:
+      CAS:
+        glob: "*_flagged.csv"
+        sql_dialect: BigQuery
+        description: ""
+    target_cases:
+      dir: data/pot_us_sbs/targeted_cases
+      rows: TODO_cases.csv                    # TODO: the cases' rows, shaped like train
+      id_template: "{grmscust}_{trans_dt:%Y%m%d}_{lseq_no}"   # TODO: cust_id_new from its parts
+      case_column: null
+      time_column: null
+      sources: {}
+      flag_top: 0.05
+      event_column: null                      # TODO: the cases' event date, for Preliminary results
+      compare: []                             # TODO: scores the cases carry (cdss, tsr ...)
+      negatives: 2000
+    enabled: false
+  batch_size: 5
+  max_rounds: 10
+  screen_data: files
+  screen_paths:
+    train: data/pot_us_sbs/screen_train.csv
+    valid: data/pot_us_sbs/screen_valid.csv
+  screen_boost_rounds: 150
+  metric: adj_gini
+  categorical_columns: []
+  column_descriptions_path: data/pot_us_sbs/column_descriptions.json
+  few_shot_path: data/pot_us_sbs/few_shot.csv
+  history_path: outputs/discovery_history/pot_us_sbs.csv
+  llm:
+    backend: safechain
+    model: gpt-5
+    reasoning_effort: null
+
+agent:
+  engine: pandas
+  linkage_engine: pandas
+  spark_conf:
+    spark.driver.memory: 16g
+    spark.sql.shuffle.partitions: "64"
+  max_intents: 5
+  min_gini_gain: 0.0
+  # The screen's main metrics and the gain each must clear (Discover can change them per run):
+  screen_metrics: {aida_accuracy: 0.0, aida_accuracy_deviation: 0.0}
+  run_dir: outputs/agent_pot_us_sbs
+  wiki:
+    domain: customer_management/pot_us_sbs   # TODO: the model's home in the wiki
+    cross_domain_cases: summary
+  checks:
+    same_values: 0.99
+    same_meaning: 0.6
+    max_model_rho: 0.9
+    keep_if_residual_rho: 0.05
+    min_variable_gini: null
+  llm:
+    backend: safechain
+    model: gpt-5
+  models: [gpt-5, gpt-4.1]
+  # The evaluation on the full data: each feature as checked BigQuery SQL, exported
+  # to the bucket, downloaded, and the ugboost model trained here.
+  warehouse:
+    enabled: false                            # TODO: on once the tables below are filled in
+    billing_project: TODO_billing_project
+    dataset: TODO_project.TODO_dataset        # where feature tables are made
+    splits:
+      train: TODO_project.TODO_dataset.train_table
+      valid: TODO_project.TODO_dataset.oos_table
+      test:  TODO_project.TODO_dataset.oot_table
+    sources: {}                               # each additional dataset's table, by its name
+    id_column: null                           # null: data.id_cols[0]
+    bucket: gs://TODO_bucket/TODO_prefix/pot_us_sbs/features
+    tools_path: null                          # TODO: the folder with bq_to_gcs.py, gcs_data_manager
+    max_gb: 500
+
+data_quality:
+  enabled: true
+  drop_failed: false
+  max_missing_rate: 0.99
+  min_unique: 2
+  max_psi: 0.25
+  distribution_check: true
+  distribution_reference: train
+  distribution_bins: 10
+
+feature_selection:
+  enabled: true
+  sample_size: 200000
+  on_split: train
+  chunk_size: 25
+  ranking: spearman
+  spearman:
+    enabled: true
+    target_min_abs: 0.01
+    redundancy_max_abs: 0.80
+  mutual_info:
+    enabled: true
+
+model:
+  task: regression
+  family: ugboost                     # the screen and the evaluation both fit it
+  num_boost_round: 2400               # num_trees
+  early_stopping_rounds: 50           # not used by ugboost
+  threads_per_model: 12               # nthread
+  variants: [base, base_plus_new, leave_one_in]
+  tuning:
+    enabled: false
+    metric: aida_gini
+  params:                             # ugboost.Model's own, as in adb_40_vars
+    target_treatment: {avg_adb1_12: acct_dfc_amt_cas}
+    algorithm: ugbf
+    degrees: [2]
+    max_depth: 13
+    num_bins: 256
+    learning_rate: 0.005
+    min_child_num: 500
+    objective: squarederror
+    reg_lambda: 1.0
+    gamma: 0
+    uoffset: 0.01
+    loffset: 0.01
+    constraints:
+      - target: avg_adb1_12
+        treatment: acct_dfc_amt_cas
+        type: concave_ascending
+        penalty: 0.5
+        treatment_check_points: [2000, 5000, 10000, 15000, 20000, 25000, 30000, 35000, 40000,
+                                 45000, 50000, 75000, 100000]
+    predict:                          # Model.predict's extra arguments
+      include_coeffs: true
+      treatment_focus_values:
+        avg_adb1_12: [2000, 5000, 10000, 15000, 20000, 25000, 30000, 35000, 40000, 45000,
+                      50000, 75000, 100000]
+
+analysis:
+  metrics_on: [train, valid, test]
+  metrics: [aida_gini, aida_accuracy, aida_accuracy_deviation]
+  capture_rate_percents: [0.01, 0.05, 0.10]
+  comparison_capture_percents: [0.01, 0.05, 0.10]
+  baseline_variant: base
+  shap:
+    enabled: false                    # ugboost gives no per-row contributions
+    sample_size: 10000
+    on_split: test
+    chunk_size: 2000
+
+verdict:
+  enabled: true
+  gini_split: test
+  min_gini_gain: 0.005
+  require_valid_too: false
+  max_shap_rank_pct: 1.0              # no SHAP rank for ugboost: never the reason to fail

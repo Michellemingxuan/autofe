@@ -20,6 +20,9 @@ The contract, page by page (``web/src/api.ts`` calls exactly these;
    POST   /api/setup/reset                    back to the config file
    POST   /api/setup/check        {paths}     which paths exist
    GET    /api/themes                         the theme pool, each theme's runs, stale?
+   GET    /api/cases                          the wiki's reviewed cases a run can be drawn from
+   GET    /api/plugins                        model families, metrics, group statistics - built in
+                                              and the use case's own (validation.plugins)
    POST   /api/themes                         make it again (from the task description)
    POST   /api/uploads            file, kind  keep a small file; returns its path
    POST   /api/shots/clustering   {shots, batches}   generate the clustering shots
@@ -75,6 +78,10 @@ The contract, page by page (``web/src/api.ts`` calls exactly these;
                                               (scored when the evaluation ends)
    POST   /api/inferences         {eval_id}   score the target cases with its every model
    GET    /api/inferences/<id>                how it went, its summaries, every case's scores
+   POST   /api/preliminary        {keys, bin, window}
+                                              pool features on the target cases against
+                                              non-cases: group statistics, curves over the
+                                              days before the event, single timelines
    DELETE /api/inferences/<id>
    POST   /api/inferences/<id>/cancel
 """
@@ -104,7 +111,7 @@ from agent.memory import request_set
 from agent.tools.data_pull import request_lines
 from agent.execution import spark_available
 from agent import themes
-from agent.session import LEVELS, Decision, RunParams, Session
+from agent.session import LEVELS, Decision, RunParams, Session, screen_metric_choices
 from agent.setup import UPLOAD_LIMIT, Setup
 from agent.tools.shots import categories as shot_categories, generate_clustering, write_spec
 
@@ -444,9 +451,11 @@ def create_app(config_path: str, static_dir: str | None = None,
                          "engine": agent.engine, "min_gini_gain": agent.min_gini_gain,
                          "min_capture_gain": agent.min_capture_gain,
                          "capture_percent": c.discovery.capture_percent,
+                         "screen_metrics": RunParams(levels=["L1"]).resolve(w).screen_metrics,
                          "levels": list(LEVELS), "level_weights": list(agent.level_weights)},
             "choices": {"models": list(dict.fromkeys([agent.llm.model, *agent.models])),
-                        "engines": ["pandas", *(["spark"] if spark_available() else []), "sql"], "levels": list(LEVELS)},
+                        "engines": ["pandas", *(["spark"] if spark_available() else []), "sql"], "levels": list(LEVELS),
+                        "screen_metrics": screen_metric_choices(w)},
             "active_run": next(iter(busy_jobs("direction")), None),
             "queued_runs": sum(1 for e in read_queue() if not e["error"]),
             "active_linkage": next(iter(busy_jobs("linkage")), None),
@@ -472,6 +481,21 @@ def create_app(config_path: str, static_dir: str | None = None,
     @app.get("/api/themes")
     def get_themes():
         return jsonify({**themes.pool(ctx["ws"]), **ctx["themes"]})
+
+    @app.get("/api/plugins")
+    def get_plugins():
+        from validation import plugins
+        from validation.config import PROJECT_ROOT
+        from validation.stages.analysis import extra_metrics
+
+        cfg = ctx["cfg"]
+        plugins.load(cfg.plugins, PROJECT_ROOT)            # again if the file changed
+        return jsonify({**plugins.describe(), "family": cfg.model.family,
+                        "measured": extra_metrics(cfg), "plugin_files": list(cfg.plugins)})
+
+    @app.get("/api/cases")
+    def get_cases():
+        return jsonify(themes.case_list())
 
     @app.post("/api/themes")
     def make_themes_now():
@@ -633,8 +657,19 @@ def create_app(config_path: str, static_dir: str | None = None,
         refresh_wiki()                         # raw files added since
         body = request.get_json(force=True)
         direction = (body.get("direction") or "").strip()
-        explore = not direction
-        if explore:
+        cases = [str(c).strip() for c in (body.get("params") or {}).get("cases") or [] if str(c).strip()]
+        explore = not direction or bool(cases)
+        if cases:
+            # Drawn from chosen cases: their patterns are its themes; the analyst's
+            # words, if any, ride along.
+            try:
+                from agent import wiki
+
+                chosen = wiki.chosen_cases(cases)
+            except ValueError as exc:
+                return error(str(exc))
+            direction = "Cases: " + ", ".join(p.case_id for p in chosen) + (f" - {direction}" if direction else "")
+        elif explore:
             # No direction: an open exploration - the agent draws its themes.
             if not themes.pool(ctx["ws"])["themes"]:
                 return error("no direction given and no themes to explore yet - write one, or "
@@ -971,6 +1006,18 @@ def create_app(config_path: str, static_dir: str | None = None,
             return jsonify(inference_result(ctx["ws"], infer_id))
         except FileNotFoundError as exc:
             return error(str(exc), 404)
+
+    @app.post("/api/preliminary")
+    def post_preliminary():
+        from agent.preliminary import preliminary
+
+        body = request.get_json(force=True) or {}
+        try:
+            return jsonify(preliminary(ctx["ws"], list(body.get("keys") or []),
+                                       bin_days=max(1, int(body.get("bin") or 30)),
+                                       window=max(1, int(body.get("window") or 365))))
+        except ValueError as exc:
+            return error(str(exc))
 
     @app.post("/api/inferences/<infer_id>/cancel")
     def cancel_inference(infer_id: str):

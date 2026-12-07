@@ -69,7 +69,7 @@ A customer slid to minimum payments, then drew cash advances weekly.
 
 def test_a_tagged_raw_file_becomes_points_and_a_case_in_one_commit(wiki):
     from agent.points import points
-    from agent.tools.wiki_tools import create_page, finish, update_point
+    from agent.tools.wiki_tools import change_in_page, create_page, finish, update_point
     from agent.tools.wiki_tools.kb import add_point
     from agent.wiki import git
     from agent.wiki_ingest import CasesSummary, ingest
@@ -84,6 +84,8 @@ def test_a_tagged_raw_file_becomes_points_and_a_case_in_one_commit(wiki):
         assert "source: collections team" in prompt and "4 item(s)" not in prompt
         assert "Item 1: KB - tagged customer_management/cards" in prompt
         assert "Item 3: case C-9 - tagged customer_management/cards" in prompt
+        # A case with no page yet: the page to create.
+        assert f"item 3, case C-9: no page yet - create `domains/{HOME}/cases/C-9`" in prompt
         # A new point gets the next id; one the wiki has already is refused, with its id.
         # Each edit names the item it folds in.
         seen["new"] = k.on(1, lambda: add_point(k, f"domains/{HOME}/signals", "Cash advances taken "
@@ -108,7 +110,7 @@ def test_a_tagged_raw_file_becomes_points_and_a_case_in_one_commit(wiki):
     assert "error" not in done[0], done[0]
     assert seen["new"]["ok"] and seen["new"]["point"] == "kp-0007"
     assert not seen["twin"]["ok"] and seen["twin"]["like"] == "kp-0001"
-    assert "item 2 (kb tagged fraud)" in seen["early"]["error"]
+    assert "item 3 (C-9)" in seen["early"]["error"]                    # the case first
 
     now = points(wiki)
     assert "\n# Signals\n" in (wiki / f"domains/{HOME}/signals.md").read_text()   # its heading kept
@@ -119,7 +121,33 @@ def test_a_tagged_raw_file_becomes_points_and_a_case_in_one_commit(wiki):
     assert [p.section for p in case_points] == ["Key points", "Patterns"]   # Findings stay facts
 
     # One commit for the raw file, its source in the trailer - as the viewer lists it.
-    [last] = commits(wiki)[:1]
+    # The same case again: its page is updated, never made twice, and never skipped.
+    (wiki / "raw" / "q4_reviews.md").write_text(
+        "## Case C-9 [customer_management/cards]\nIn Q4 the cash advances stopped; the account rolled.\n")
+    again = {}
+
+    def keep_again(k, prompt):
+        again["prompt"] = prompt
+        again["skip"] = finish(k, "nothing new", skipped="1: already known")
+        again["twin"] = k.on(1, lambda: create_page(
+            k, "domains/fraud/takeover/cases/C-9", "Again", "s",
+            "# Again\n\n## Key points\n\n- x\n\n## Findings\n\nx\n\n## Patterns\n\n- **x** - x"))
+        k.on(1, lambda: change_in_page(k, f"domains/{HOME}/cases/C-9",
+                                       "Minimum payments for four months; weekly cash advances.",
+                                       "Minimum payments for four months; weekly cash advances, "
+                                       "which stopped in Q4 as the account rolled."))
+        finish(k, "Case C-9: rolled in Q4")
+
+    [second] = ingest(None, wiki, keep_again,
+                      lambda d, c, cs: CasesSummary(summary="s", body="# What they teach\n\n* x"))
+    assert "error" not in second, second
+    assert f"item 1, case C-9: update its page `domains/{HOME}/cases/C-9`" in again["prompt"]
+    assert "cases without their page yet: item 1 (C-9)" in again["skip"]["error"]
+    assert not again["twin"]["ok"] and "has its page already" in again["twin"]["error"]
+    assert "rolled" in (wiki / f"domains/{HOME}/cases/C-9.md").read_text()
+    assert not (wiki / "domains/fraud/takeover/cases/C-9.md").exists()
+
+    [last] = commits(wiki)[1:2]
     assert last["kind"] == "raw" and last["source"] == "q3_reviews.md"
     assert last["subject"].startswith("Q3 reviews")
     assert git(wiki, "status", "--porcelain") == ""
@@ -315,7 +343,8 @@ def test_the_retrieve_tool_records_the_path_in_the_run(wiki, monkeypatch):
     cfg = SimpleNamespace(run=SimpleNamespace(name=MODEL),
                           agent=SimpleNamespace(wiki=SimpleNamespace(domain=HOME, cross_domain_cases="summary")))
     session = SimpleNamespace(ws=SimpleNamespace(cfg=cfg), round=0, kind="direction", l3_only=False,
-                              explore=False, emit=lambda event, **kw: events.append({"event": event, **kw}))
+                              explore=False, emit=lambda event, **kw: events.append({"event": event, **kw}),
+                              access=lambda: wiki_module.access_for(cfg))
     tool = next(t for t in for_agent(session, "ideas") if t.name == "wiki_retrieve")
     out = json.loads(asyncio.run(tool.on_invoke_tool(None, json.dumps(
         {"engine": "mechanism", "query": "payment rate falling"}))))

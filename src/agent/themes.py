@@ -2,8 +2,9 @@
 
 Once the task is described, one model call reads what the agent will read - the
 task description and context, the column descriptions, the sources and the
-scopes - and lists short themes worth a direction each: behaviours, risk
-mechanisms, data that could carry them. The pool is kept in
+scopes, and what the wiki knows (its home area's pages and points, the other
+domains' pages in a line each) - and lists short themes worth a direction each:
+behaviours, risk mechanisms, data that could carry them. The pool is kept in
 ``<agent.run_dir>/themes.json`` with a fingerprint of that context, and made
 again only when the context changes.
 
@@ -33,7 +34,7 @@ from pydantic import BaseModel, Field
 
 from agent.workspace import Workspace
 
-__all__ = ["OPEN", "POOL_SIZE", "case_themes", "context_of", "draw_theme", "generate", "pick",
+__all__ = ["OPEN", "POOL_SIZE", "case_list", "case_themes", "wiki_digest", "context_of", "draw_theme", "generate", "pick",
            "pool", "save"]
 
 POOL_SIZE = 10
@@ -59,41 +60,93 @@ def context_of(ws: Workspace, limit: int = 6000) -> str:
                  f"{s.name} ({', '.join(list(s.columns)[:12])})" for s in ws.sources().values())
                  or "none"),
              "Scopes data may be requested from: " + (", ".join(ws.scopes) or "none")]
+    if known := wiki_digest(ws, limit):
+        parts.append(f"What the wiki knows:\n{known}")
     return "\n\n".join(parts)
+
+
+def wiki_digest(ws: Workspace, limit: int = 6000) -> str:
+    """The wiki as the themes read it: the home area's pages - what holds across its
+    domain, its subpages, what its cases teach - with their points; the other domains'
+    pages in a line each. No ids or counts: they change with every evaluation, and
+    the pool is made again only when what it reads changes."""
+    import re
+
+    from agent import wiki
+
+    try:
+        found = wiki.pages(wiki.WIKI_DIR)
+    except OSError:
+        return ""
+    access = wiki.access_for(ws.cfg)
+    home = access.home or ""
+    top = home.split("/")[0]
+    near, far = [], []
+    for p in sorted(found.values(), key=lambda p: p.id):
+        if access.refusal(p) or p.kind in ("cognitive", "experiment", "case", "domain", "subdomain"):
+            continue
+        if home and (wiki.within(p, home) or p.domain == top):
+            bullets = [re.sub(r"^\s*[-*] (\[kp-\d+\] (\(\+\d+/-\d+\) )?)?", "* ", ln).replace("**", "")
+                       for ln in p.body.splitlines() if re.match(r"^\s*[-*] ", ln)]
+            near.append(f"{p.title} ({p.domain}): {p.summary}" + "".join(f"\n  {b.strip()}" for b in bullets))
+        else:
+            far.append(f"* {p.title} ({p.domain}): {p.summary}")
+    text = "\n".join(near)[:limit]
+    rest = "\n".join(far)[:max(0, limit - len(text)) // 2]
+    return (text + ("\n\nOther domains, to borrow from:\n" + rest if rest else "")).strip()
 
 
 def _fingerprint(ws: Workspace) -> str:
     return hashlib.sha256(context_of(ws).encode()).hexdigest()[:16]
 
 
-def case_themes(ws: Workspace) -> list[dict[str, str]]:
-    """The patterns of the wiki's cases this model may read: theme, pattern, case."""
+def case_themes(ws: Workspace, cases: list[str] | None = None) -> list[dict[str, str]]:
+    """The patterns of the wiki's cases this model may read - of a run's chosen
+    cases, when it has them: theme, pattern, case."""
+    from agent import wiki
+
+    try:
+        found = wiki.pages(wiki.WIKI_DIR)
+        access = wiki.access_for(ws.cfg, cases, wiki.WIKI_DIR)
+    except (OSError, ValueError):
+        return []
+    chosen = access.cases
+    out: dict[str, dict[str, str]] = {}
+    for page in found.values():
+        if page.kind == "case" and access.refusal(page) is None \
+                and (chosen is None or (page.case_id or "").lower() in chosen):
+            for item in wiki.patterns(page):
+                out.setdefault(item["theme"].lower(), item)
+    return list(out.values())
+
+
+def case_list() -> list[dict[str, Any]]:
+    """The wiki's reviewed cases a run can be drawn from - those with patterns - by area:
+    each with its id, title, summary and the themes of its patterns."""
     from agent import wiki
 
     try:
         found = wiki.pages(wiki.WIKI_DIR)
     except OSError:
         return []
-    access = wiki.access_for(ws.cfg)
-    out: dict[str, dict[str, str]] = {}
-    for page in found.values():
-        if page.kind == "case" and access.refusal(page) is None:
-            for item in wiki.patterns(page):
-                out.setdefault(item["theme"].lower(), item)
-    return list(out.values())
+    out = [{"case_id": p.case_id, "page": p.id, "area": p.domain, "title": p.title,
+            "summary": p.summary, "patterns": [i["theme"] for i in wiki.patterns(p)]}
+           for p in found.values() if p.kind == "case" and p.case_id]
+    return sorted((c for c in out if c["patterns"]), key=lambda c: (c["area"], c["case_id"]))
 
 
-def pool(ws: Workspace) -> dict[str, Any]:
+def pool(ws: Workspace, chosen: list[str] | None = None) -> dict[str, Any]:
     """The pool - the cases' patterns, then the made themes - each theme with how many
     runs explored it, and whether the task has changed since the themes were made
-    (``stale``)."""
+    (``stale``). A run from chosen cases draws their patterns only."""
     path = _path(ws)
     saved = json.loads(path.read_text()) if path.exists() else {}
     runs = explored(ws)
-    cases = case_themes(ws)
+    cases = case_themes(ws, chosen)
     taken = {c["theme"].lower() for c in cases}
+    made = [] if chosen else saved.get("themes", [])
     themes = ([{**c, "runs": runs.get(c["theme"].lower(), 0)} for c in cases]
-              + [{"theme": t, "runs": runs.get(t.lower(), 0)} for t in saved.get("themes", [])
+              + [{"theme": t, "runs": runs.get(t.lower(), 0)} for t in made
                  if t.lower() not in taken])
     ready = bool(ws.cfg.discovery.task_description.strip())
     return {"themes": themes, "made": saved.get("made"),
@@ -108,7 +161,8 @@ def explored(ws: Workspace) -> dict[str, int]:
 
     out: dict[str, int] = {}
     for folder in _runs(ws):
-        seen = {_direction(folder).strip().lower()} - {"", OPEN.lower()}
+        said = _direction(folder).strip().lower()
+        seen = set() if said.startswith("cases: ") else {said} - {"", OPEN.lower()}
         events = folder / "events.jsonl"
         if events.exists():
             seen |= {json.loads(line)["theme"].strip().lower()
@@ -137,7 +191,9 @@ def generate(ws: Workspace) -> list[str]:
     agent = Agent(
         name="themes",
         instructions=(
-            "You plan feature discovery for a credit-risk model. From the task below, list "
+            "You plan feature discovery for a credit-risk model. From the task below - and "
+            "what the wiki knows, if given: build on its mechanisms and signals, and reach "
+            "past them to what it does not cover yet - list "
             f"{POOL_SIZE} distinct themes, each a starting direction for one discovery run: "
             "a customer behaviour, a risk mechanism, or a kind of data that could reveal "
             "default risk the model may miss. Each theme is 3 to 10 plain words, specific "
@@ -157,10 +213,12 @@ def generate(ws: Workspace) -> list[str]:
 
 
 def pick(ws: Workspace, rng: random.Random | None = None,
-         skip: set[str] | frozenset[str] = frozenset()) -> dict[str, Any] | None:
+         skip: set[str] | frozenset[str] = frozenset(),
+         chosen: list[str] | None = None) -> dict[str, Any] | None:
     """A theme the fewest runs explored - a case's pattern before a made theme, at
-    random among equals - and not in `skip`; None when none is left."""
-    themes = [t for t in pool(ws)["themes"] if t["theme"] not in skip]
+    random among equals - and not in `skip`; None when none is left. From `chosen`
+    cases' patterns only, when given."""
+    themes = [t for t in pool(ws, chosen)["themes"] if t["theme"] not in skip]
     if not themes:
         return None
     least = min(t["runs"] for t in themes)
@@ -177,7 +235,7 @@ def draw_theme(session: Any) -> dict[str, Any]:
     if upcoming in session.themes_drawn:
         return {"ok": True, "theme": session.themes_drawn[upcoming],
                 "note": "already drawn for this round - give its ideas"}
-    drawn = pick(session.ws, skip=set(session.themes_drawn.values()))
+    drawn = pick(session.ws, skip=set(session.themes_drawn.values()), chosen=session.params.cases)
     if drawn is None:
         return {"ok": False, "error": "every theme in the pool is drawn in this run - report "
                                       "your findings"}

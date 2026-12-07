@@ -31,18 +31,12 @@ export function ShotsBody({ block, values, set, checks, workspace, onApplied, fo
     <>
       <section className={s.part}>
         <h3 className={s.partTitle}>Clustering shots</h3>
-        <p className={s.partLead}>
-          {clustering
-            ? <>Using <b>{clustering.found}</b> rows in <b>{clustering.batches}</b> batch{clustering.batches > 1 ? 'es' : ''},
-                one batch per discovery run.</>
-            : 'Not set. Generate them from the screen rows, or use a file the prepare step already wrote.'}
-        </p>
+        {!clustering && <p className={s.partLead}>Not set.</p>}
         <div className={s.options}>
           <GenerateTile exists={!!clustering} onDone={onApplied} />
           <div className={s.option}>
-            <div className={s.optionTitle}>Use a precached file</div>
-            <p className={s.optionText}>A CSV of labelled rows with a <code>batch</code> column, as
-              <code> prepare.ipynb</code> writes it. Apply the block to use it.</p>
+            <div className={s.optionTitle}>Use a precached file
+              <Help text="A CSV of labelled rows with a batch column, as prepare.ipynb writes it. Apply the block to use it." /></div>
             {fileField && (
               <PathOrUpload field={{ ...fileField, label: 'File' }} value={String(values[fileField.key] ?? '')}
                             onChange={(v) => set(fileField.key, v)} checks={checks} folder={folder}
@@ -53,11 +47,8 @@ export function ShotsBody({ block, values, set, checks, workspace, onApplied, fo
       </section>
 
       <section className={s.part}>
-        <h3 className={s.partTitle}>Your own categories</h3>
-        <p className={s.partLead}>
-          A group of example rows with a story - what they are and why they matter. Read after
-          the clustering shots, in order.
-        </p>
+        <h3 className={s.partTitle}>Your own categories
+          <Help text="A group of example rows with a story - what they are and why they matter. Read after the clustering shots, in order." /></h3>
         <AddCategory onAdded={onApplied} />
       </section>
 
@@ -79,9 +70,8 @@ function GenerateTile({ exists, onDone }: { exists: boolean; onDone: () => void 
   const [error, setError] = useState<string | null>(null)
   return (
     <div className={s.option}>
-      <div className={s.optionTitle}>{exists ? 'Regenerate' : 'Generate'} from the screen rows</div>
-      <p className={s.optionText}>KMeans per class picks one row per cluster, so every class appears
-        and the rows cover the table. Each batch takes the next-closest rows.</p>
+      <div className={s.optionTitle}>{exists ? 'Regenerate' : 'Generate'} from the screen rows
+        <Help text="KMeans per class picks one row per cluster, so every class appears and the rows cover the table. Each batch takes the next-closest rows." /></div>
       <div className={s.genRow}>
         <label><input type="number" min={2} max={400} value={rows}
                       onChange={(e) => setRows(Math.max(2, Number(e.target.value) || 2))} /> rows</label>

@@ -75,8 +75,11 @@ export function RunPage({ runId, onChange, onDeleted, onRerun }: {
                 {view.quota && Object.keys(view.quota).length > 1
                   ? Object.entries(view.quota).map(([lv, n]) => `${lv} ×${n}`).join(' · ')
                   : p.levels.join(' · ')}</span>
-              {!l3 && <span>Gini Δ &gt; {p.min_gini_gain}</span>}
-              {!l3 && p.min_capture_gain != null && <span>capture Δ &gt; {p.min_capture_gain}</span>}
+              {!l3 && p.screen_metrics && Object.entries(p.screen_metrics).map(([m, least]) => (
+                <span key={m}>{m === 'adj_gini' ? 'Gini' : m} Δ &gt; {least}</span>
+              ))}
+              {!l3 && !p.screen_metrics && <span>Gini Δ &gt; {p.min_gini_gain}</span>}
+              {!l3 && !p.screen_metrics && p.min_capture_gain != null && <span>capture Δ &gt; {p.min_capture_gain}</span>}
               <span>{p.sources.length ? p.sources.join(', ') : 'no sources'}</span>
             </div>
           )}

@@ -36,6 +36,7 @@ from typing import Any, Callable
 from pydantic import BaseModel, Field
 
 from agent.points import parse
+from agent import wiki as _wiki
 from agent.wiki import WIKI_DIR, Access, Page, _words, pages, within
 
 __all__ = ["REACH", "Route", "Unit", "reach", "units", "retrieve", "ROUTER", "propose", "PROPOSER", "refs"]
@@ -160,10 +161,11 @@ def _route(engine: str, query: str, offered: list[dict[str, str]], cfg: Any,
     return _ask(cfg, "wiki_route", text, Route)
 
 
-def retrieve(query: str, engine: str, access: Access, cfg: Any = None, root: Path = WIKI_DIR,
+def retrieve(query: str, engine: str, access: Access, cfg: Any = None, root: Path | None = None,
              limit: int = HITS, router: Callable[[str, Any], Route] | None = None) -> dict[str, Any]:
     """The retrieval path for one query and engine: where the engine may look, where
     the routing sent it and with which words, and what it found."""
+    root = root or _wiki.WIKI_DIR
     from agent.engines import ORDER
 
     if engine not in ORDER:

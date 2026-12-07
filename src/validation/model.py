@@ -12,8 +12,10 @@ and predictions. Everything above it differs:
     stages/modeling.py   one call per variant, plus importance, tuning, saving
     discovery/screen.py  one call on a small sample, scored for feedback
 
-Both pass the same ``cfg.model.params``, so a screen score and a verdict score
-are comparable quantities rather than coincidentally similar ones.
+Both fit the config's model family with ``validation.plugins.model_params(cfg)`` -
+the family's defaults for the task (the objective among them) under
+``model.params``, and the run's seed - so a screen score and a verdict score are
+comparable quantities rather than coincidentally similar ones.
 """
 
 from __future__ import annotations

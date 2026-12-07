@@ -128,10 +128,11 @@ def test_tuning_needs_a_valid_split(frames, tmp_path):
 
 
 def test_metric_cannot_be_set_to_something_unimplemented():
-    """Trials are scored with calc_adj_gini; any other value would be ignored."""
-    with pytest.raises(ValueError, match="only supports 'adj_gini'"):
+    """Trials are scored with a registered metric (validation.plugins); any other is refused."""
+    with pytest.raises(ValueError, match="must be a registered metric"):
         Config.from_dict({"model": {"tuning": {"metric": "auc"}}}).validate()
     Config.from_dict({"model": {"tuning": {"metric": "adj_gini"}}}).validate()
+    Config.from_dict({"model": {"tuning": {"metric": "accuracy"}}}).validate()
 
 
 def test_tuning_mode_is_restricted_to_the_two_implemented_modes():

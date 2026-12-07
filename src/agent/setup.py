@@ -45,8 +45,12 @@ UPLOAD_KINDS = {
     "shot_table": (".csv",),
 }
 
+_CASES = "discovery.additional_data.target_cases"
+_WH = "agent.warehouse"
+
 # kind: path - a big file, pointed at; file - a small file, path or upload;
-# files - a list of small files; text / longtext - a value.
+# files - a list of small files; text / longtext - a value; texts - a list of values;
+# yaml - a mapping, edited as YAML; checks - some of a list of options.
 BLOCKS: list[dict[str, Any]] = [
     {"key": "task", "title": "Task description", "folder": False, "help": "",
      "fields": {
@@ -115,20 +119,35 @@ BLOCKS: list[dict[str, Any]] = [
      "fields": {}},                      # one section per configured scope: _scope_fields
     {"key": "evaluation", "title": "Evaluation pipeline", "folder": False, "help": "",
      "fields": {
+         "model.family": {"label": "Model family", "kind": "select", "options": [],
+                          "section": "Model",
+                          "help": "Fits both the screen and the evaluation - xgboost, ugboost, or "
+                                  "one a plugins file registers"},
+         "model.task": {"label": "Task", "kind": "select", "options": ["binary", "regression"],
+                        "section": "Model", "help": "What the target is: a 0/1 outcome or an amount"},
+         "data.treatment": {"label": "Treatment column", "kind": "text", "null_if_empty": True,
+                            "section": "Model", "help": "ugboost: the treatment, kept beside the features and never one "
+                                    "of them; empty for none"},
          "model.num_boost_round": {"label": "Boosting rounds", "kind": "number", "int": True,
-                                   "section": "Model", "help": "Upper bound; early stopping ends sooner"},
+                                   "section": "Model",
+                                   "help": "Upper bound; early stopping ends sooner (ugboost: num_trees)"},
          "model.early_stopping_rounds": {"label": "Early stopping", "kind": "number", "int": True,
                                          "section": "Model", "help": "Rounds without a valid gain"},
-         "model.params.eta": {"label": "Learning rate", "kind": "number", "section": "Model",
-                              "help": "XGBoost eta"},
-         "model.params.max_depth": {"label": "Max depth", "kind": "number", "int": True,
-                                    "section": "Model", "help": "XGBoost max_depth"},
-         "model.params.min_child_weight": {"label": "Min child weight", "kind": "number",
-                                           "section": "Model", "help": "XGBoost min_child_weight"},
-         "model.params.subsample": {"label": "Row subsample", "kind": "number", "section": "Model",
-                                    "help": "XGBoost subsample"},
+         "model.params": {"label": "Model parameters", "kind": "yaml", "section": "Model",
+                          "help": "The family's own parameters, as YAML - xgboost: eta, max_depth ...; "
+                                  "ugboost: target_treatment, algorithm, constraints, predict ..."},
          "model.tuning.enabled": {"label": "Tune hyper-parameters", "kind": "bool",
                                   "section": "Model", "help": "Optuna search before training - slower"},
+         "model.tuning.metric": {"label": "Tune on", "kind": "select", "options": [],
+                                 "section": "Model", "help": "Any registered metric"},
+         "plugins": {"label": "Plugins files", "kind": "files", "section": "Metrics",
+                     "help": "Python files of the use case's own metrics, statistics and model "
+                             "families (@metric, @statistic, @model_family) - from the project root"},
+         "analysis.metrics": {"label": "Metrics measured", "kind": "checks", "options": [],
+                              "section": "Metrics", "fixed": ["Gini", "Accuracy", "Capture rate"],
+                              "help": "Beside Gini, accuracy and capture rate, which are always "
+                                      "measured - each with its gain over base. A plugins file's "
+                                      "metrics appear once it is applied"},
          "analysis.capture_rate_percents": {"label": "Capture rate at", "kind": "numbers",
                                             "section": "Report",
                                             "help": "Top shares of scores, e.g. 0.10, 0.05, 0.01"},
@@ -148,6 +167,30 @@ BLOCKS: list[dict[str, Any]] = [
                        "section": "Verdict",
                        "help": "open: measure every feature; enforce: drop failures before modelling"},
      }},
+    {"key": "warehouse", "title": "Full data (BigQuery)", "folder": False,
+     "help": "Off: an evaluation runs every script here, on the local splits. On: each feature "
+             "becomes one BigQuery query, checked against the screen's values, run over the full "
+             "splits, exported to the bucket and downloaded - the model still trains here.",
+     "fields": {
+         f"{_WH}.enabled": {"label": "Evaluate in BigQuery", "kind": "bool", "section": "BigQuery"},
+         f"{_WH}.billing_project": {"label": "Billing project", "kind": "text", "section": "BigQuery",
+                                    "help": "The project queries are billed to"},
+         f"{_WH}.dataset": {"label": "Dataset", "kind": "text", "section": "BigQuery",
+                            "help": "project.dataset where feature tables are made"},
+         f"{_WH}.id_column": {"label": "Id column", "kind": "text", "null_if_empty": True,
+                              "section": "BigQuery", "help": "The id in the split tables"},
+         f"{_WH}.max_gb": {"label": "Max GB scanned", "kind": "number", "optional": True,
+                           "section": "BigQuery",
+                           "help": "A query that would scan more is refused"},
+         f"{_WH}.splits": {"label": "Split tables", "kind": "yaml", "section": "Tables",
+                           "help": "train / valid / test: project.dataset.table each"},
+         f"{_WH}.sources": {"label": "Source tables", "kind": "yaml", "section": "Tables",
+                            "help": "Each additional dataset, by the name features use: its table"},
+         f"{_WH}.bucket": {"label": "Bucket prefix", "kind": "text", "section": "Export",
+                           "help": "gs://bucket/prefix the features are exported to"},
+         f"{_WH}.tools_path": {"label": "Tools folder", "kind": "text", "null_if_empty": True,
+                               "section": "Export", "help": "Holds bq_to_gcs.py and gcs_data_manager"},
+     }},
     {"key": "cases_folder", "title": "Folder", "folder": True,
      "help": "Holds the target cases' rows and their histories; each history defaults to the "
              "source's own file name in it.",
@@ -165,6 +208,22 @@ BLOCKS: list[dict[str, Any]] = [
          "discovery.additional_data.target_cases.rows": {
              "label": "Transactions", "kind": "path", "section": "Cases",
              "help": "The cases' transactions (.csv or .parquet)"},
+     }},
+    # Set on the Preliminary results page, not on Setup.
+    {"key": "preliminary", "title": "Preliminary results", "folder": False,
+     "help": "How the cases line up and what they are set against.",
+     "fields": {
+         "discovery.additional_data.target_cases.event_column": {
+             "label": "Event date column", "kind": "text", "null_if_empty": True,
+             "help": "Preliminary results line the cases up on the days before it; empty: each "
+                     "case's last row"},
+         "discovery.additional_data.target_cases.compare": {
+             "label": "Comparison scores", "kind": "texts",
+             "help": "Scores the cases already carry (cdss, tsr ...), drawn beside the features; "
+                     "comma separated"},
+         "discovery.additional_data.target_cases.negatives": {
+             "label": "Non-cases sampled", "kind": "number", "int": True,
+             "help": "Non-case customers of the screen sample, the negative group"},
      }},
 ]
 # Keys that moved out of the agent section: overrides saved before still load.
@@ -232,12 +291,52 @@ def _case_fields(cfg: Config, fields: dict[str, Any]) -> dict[str, dict[str, Any
     return {**fields, **histories}
 
 
+def _registered(cfg: Config) -> dict[str, list[str]]:
+    """The choices the plugins give: model families, and metrics - every one to tune
+    on, those beside Gini and capture to measure."""
+    from validation import plugins
+    from validation.config import PROJECT_ROOT
+    from validation.stages.analysis import BUILT_IN
+
+    try:
+        plugins.load(cfg.plugins, PROJECT_ROOT)
+    except Exception:  # noqa: BLE001 - a broken plugins file is refused when applied
+        plugins.load([], PROJECT_ROOT)
+    return {"model.family": list(plugins.FAMILIES),
+            "model.tuning.metric": list(plugins.METRICS),
+            "analysis.metrics": [n for n in plugins.METRICS if n not in BUILT_IN]}
+
+
+def _metric_info() -> dict[str, dict[str, Any]]:
+    """What the page shows of each metric choice: its label, what it measures, the
+    tasks it is for, which way is better and the file it came from."""
+    from validation import plugins
+
+    return {n: {"label": e.label, "help": e.help, "tasks": e.extra.get("tasks"),
+                "higher_is_better": e.higher_is_better, "source": e.source}
+            for n, e in plugins.METRICS.items()}
+
+
+def _eval_fields(cfg: Config, fields: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    options = _registered(cfg)
+    info = _metric_info()
+    out = {}
+    for k, meta in fields.items():
+        if k in options:
+            meta = {**meta, "options": options[k]}
+            if k != "model.family":
+                meta["option_info"] = {n: info[n] for n in options[k]}
+        out[k] = meta
+    return out
+
+
 def blocks(cfg: Config) -> list[dict[str, Any]]:
     """The Setup page's blocks for this config - the Scope block has its scopes, the
-    Target cases block a history per source."""
+    Target cases block a history per source, the evaluation the registered choices."""
     names = list(cfg.discovery.additional_data.scopes)
     return [{**b, "fields": _scope_fields(names)} if b["key"] == "scope"
             else {**b, "fields": _case_fields(cfg, b["fields"])} if b["key"] == "target_cases"
+            else {**b, "fields": _eval_fields(cfg, b["fields"])} if b["key"] == "evaluation"
             else b for b in BLOCKS]
 
 
@@ -257,6 +356,8 @@ def _coerce(meta: dict[str, Any], value: Any) -> Any:
     """A form value as the config wants it: numbers, flags, lists of numbers."""
     kind = meta["kind"]
     if kind == "number":
+        if value in ("", None) and meta.get("optional"):
+            return None
         if value in ("", None):
             raise ValueError(f"{meta['label']} needs a number")
         number = float(value)
@@ -268,6 +369,27 @@ def _coerce(meta: dict[str, Any], value: Any) -> Any:
         return [float(v) for v in items if str(v).strip()]
     if kind == "select" and value not in meta["options"]:
         raise ValueError(f"{meta['label']} must be one of {meta['options']}")
+    if kind == "texts":
+        items = value if isinstance(value, list) else re.split(r"[\s,;]+", str(value or "").strip())
+        return [str(v).strip() for v in items if str(v).strip()]
+    if kind == "checks":
+        items = list(value or [])
+        unknown = [v for v in items if v not in meta["options"]]
+        if unknown:
+            raise ValueError(f"{meta['label']}: not registered - {unknown}")
+        return items
+    if kind == "yaml":
+        try:
+            parsed = yaml.safe_load(value) if isinstance(value, str) else value
+        except yaml.YAMLError as error:
+            raise ValueError(f"{meta['label']} is not valid YAML: {error}") from error
+        if parsed is None:
+            return {}
+        if not isinstance(parsed, dict):
+            raise ValueError(f"{meta['label']} must be a mapping (key: value lines)")
+        return parsed
+    if kind == "text" and value == "" and meta.get("null_if_empty"):
+        return None
     return value
 
 
@@ -291,7 +413,6 @@ def _get(cfg: Config, dotted: str) -> Any:
     return node if node is not None else ""
 
 
-_CASES = "discovery.additional_data.target_cases"
 
 
 def case_history_default(cfg: Config, source: str) -> str | None:
@@ -300,6 +421,18 @@ def case_history_default(cfg: Config, source: str) -> str | None:
     folder = cfg.discovery.additional_data.target_cases.dir
     data = source_files(cfg).get(source)
     return str(Path(folder) / data) if folder and data else None
+
+
+def _shown(meta: dict[str, Any], value: Any) -> Any:
+    """A value as the page edits it: a mapping as YAML text, all the options when
+    none is chosen (None: every registered metric)."""
+    if meta["kind"] == "yaml":
+        return yaml.safe_dump(value, sort_keys=False, default_flow_style=False).strip() if value else ""
+    if meta["kind"] == "checks" and value in ("", None):
+        return list(meta["options"])
+    if meta["kind"] == "texts" and value in ("", None):
+        return []
+    return value
 
 
 def _set(payload: dict[str, Any], dotted: str, value: Any) -> None:
@@ -372,7 +505,8 @@ class Setup:
             "blocks": [{"key": b["key"], "title": b["title"], "help": b["help"],
                         "folder": b["folder"],
                         "fields": [{"key": k, **{m: v for m, v in meta.items()},
-                                    "value": _get(cfg, k), "default": _get(self.base, k),
+                                    "value": _shown(meta, _get(cfg, k)),
+                                    "default": _shown(meta, _get(self.base, k)),
                                     "changed": k in overrides}
                                    for k, meta in b["fields"].items()]}
                        for b in blocks(cfg)],
@@ -394,6 +528,9 @@ class Setup:
                 raise ValueError(f"{key} takes a list of paths")
         values = {k: _coerce(known[k], v) for k, v in values.items()}
         merged = {**self.overrides(), **values}
+        for whole in [k for k in values if known[k]["kind"] == "yaml"]:
+            # The mapping is edited whole: older overrides of its keys go with it.
+            merged = {k: v for k, v in merged.items() if not k.startswith(whole + ".")}
         overrides = {k: v for k, v in merged.items() if v != _get(self.base, k)}
         cfg = self._config(overrides)
         missing = []

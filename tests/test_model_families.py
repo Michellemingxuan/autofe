@@ -1,0 +1,245 @@
+"""Model families and a use case's plug-ins: the pipeline fits whatever family the
+config names - a use case's own, or ugboost (here a stand-in: it is only installed
+in the private environment)."""
+
+import sys
+import types
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from validation.config import Config
+from validation import plugins
+
+pytest.importorskip("xgboost")
+
+from synthetic import make_frame, split_by_column  # noqa: E402
+from validation.pipeline import Pipeline  # noqa: E402
+
+PLUGIN = '''
+import numpy as np
+from pathlib import Path
+from validation.families import ModelFamily
+from validation.model import FitResult
+from validation.plugins import metric, model_family, statistic
+
+
+@model_family("ridge", label="Least squares")
+class Ridge(ModelFamily):
+    suffix = ".npy"
+
+    def fit(self, matrices, targets, feature_names, params, *, num_boost_round, early_stopping_rounds=None,
+            weights=None, nthread=1, verbose_eval=0, columns=None):
+        x = np.nan_to_num(matrices["train"])
+        coef = np.linalg.lstsq(np.c_[x, np.ones(len(x))], targets["train"], rcond=None)[0]
+        return FitResult(booster=coef, params=dict(params), predictions={
+            s: self.predict(coef, m, feature_names) for s, m in matrices.items()})
+
+    def predict(self, model, matrix, feature_names, *, best_iteration=None, columns=None):
+        return np.c_[np.nan_to_num(matrix), np.ones(len(matrix))] @ model
+
+    def save(self, model, stem):
+        np.save(f"{stem}.npy", model)
+        return Path(f"{stem}.npy")
+
+    def load(self, path, params=None):
+        return np.load(path)
+
+    def contributions(self, model, matrix, feature_names, *, best_iteration=None):
+        return np.nan_to_num(matrix) * model[:-1]
+
+    def version(self):
+        return "ridge 1"
+
+
+@metric("neg_mae", label="-MAE")
+def neg_mae(df, y, p):
+    return -float((df[y] - df[p]).abs().mean())
+
+
+@statistic("max_diff", label="Max difference")
+def max_diff(pos, neg):
+    return float(pos.max() - neg.max())
+'''
+
+
+@pytest.fixture(scope="module")
+def frames():
+    out = split_by_column(make_frame(n_rows=3_000, seed=5))
+    rng = np.random.default_rng(1)
+    for frame in out.values():
+        frame["trt"] = rng.integers(0, 3, len(frame)) * 1000.0
+    return out
+
+
+def _config(tmp_path, family, plugin_paths=(), **model):
+    return Config.from_dict({
+        "run": {"name": "fam", "output_dir": str(tmp_path / "out"), "n_jobs": 1, "log_level": "ERROR"},
+        "data": {"target": "y", "id_cols": ["row_id"], **({"treatment": "trt"} if family == "ugboost" else {})},
+        "features": {"base_prefix": "old_", "new_prefix": "new_"},
+        "feature_selection": {"enabled": False},
+        "model": {"family": family, "num_boost_round": 20, "variants": ["base", "base_plus_new"],
+                  "base_cache_dir": str(tmp_path / "base_cache"), **model},
+        "analysis": {"shap": {"enabled": True, "sample_size": 300}},
+        "verdict": {"enabled": False},
+        "plugins": list(plugin_paths),
+    })
+
+
+def test_a_use_cases_plugins_file_adds_a_family_a_metric_and_a_statistic(frames, tmp_path):
+    path = tmp_path / "metrics.py"
+    path.write_text(PLUGIN)
+    cfg = _config(tmp_path, "ridge", [str(path)], tuning={"enabled": True, "n_trials": 2,
+                                                          "metric": "neg_mae", "tune_on": "base"})
+    cfg.validate()
+    described = plugins.describe()
+    assert {"name": "ridge", "source": str(path)}.items() <= next(
+        f for f in described["families"] if f["name"] == "ridge").items()
+    assert {"neg_mae", "adj_gini"} <= {m["name"] for m in described["metrics"]}
+    assert "max_diff" in {s["name"] for s in described["statistics"]}
+    result = Pipeline(cfg).run(frames=frames)
+    assert not [m.error for m in result.models if m.error]
+    assert {m.name: m.model_path.endswith(".npy") for m in result.models} == {"base": True, "base_plus_new": True}
+    # SHAP-like ranks from the family's own contributions
+    shap = result.analysis.shap_ranking
+    assert set(shap["variant"]) == {"base", "base_plus_new"} and shap["shap_rank"].min() == 1
+    # The base is kept and reused next time - its model file under its own suffix
+    again = Pipeline(_config(tmp_path, "ridge", [str(path)], tuning={
+        "enabled": True, "n_trials": 2, "metric": "neg_mae", "tune_on": "base"})).run(frames=frames)
+    base = next(m for m in again.models if m.name == "base")
+    assert base.reused and base.model_path.endswith("base.npy")
+
+
+def test_an_unknown_family_is_refused_with_the_registered_ones():
+    with pytest.raises(ValueError, match="no model family 'lightgbm' - registered: .*'xgboost'"):
+        Config.from_dict({"model": {"family": "lightgbm"}}).validate()
+
+
+def test_the_group_statistics_compare_positive_and_negative():
+    from validation.statistics import compare
+
+    out = compare(pd.Series([3.0, 4.0, 5.0, None]), pd.Series([1.0, 2.0, 3.0]))
+    assert out["mean_diff"] == pytest.approx(2.0) and out["separation"] == pytest.approx(8 / 9)
+    assert out["missing_pos"] == pytest.approx(0.25) and out["n_neg"] == 3
+    # The separating threshold: every positive reacts at 3 and above, a third of the negatives.
+    assert out["cutoff"] == 3.0 and out["cutoff_side"] == ">="
+    assert out["react_pos"] == pytest.approx(1.0) and out["react_neg"] == pytest.approx(1 / 3)
+    # Positives below: the threshold reads the other way.
+    low = compare(pd.Series([1.0, 1.5, 2.0, 9.0]), pd.Series([5.0, 6.0, 7.0, 8.0]))
+    assert low["cutoff_side"] == "<=" and low["cutoff"] == 2.0
+    assert low["react_pos"] == pytest.approx(0.75) and low["react_neg"] == 0.0
+
+
+@pytest.fixture
+def fake_ugboost(monkeypatch):
+    """ugboost's surface as the use case calls it: Data, Model(fit, calIBC, predict,
+    save_pmml, load_pmml, _features) - a linear stand-in."""
+    mod = types.ModuleType("ugboost")
+    mod.__version__ = "stand-in"
+    seen = {}
+
+    class Data:
+        def __init__(self, data, features, target_treatment_dict):
+            self.data, self.features, self.pairs = data, list(features), dict(target_treatment_dict)
+
+    class Model:
+        def __init__(self, **params):
+            self.params = params
+            if params:                                  # a model built to train, not to load
+                seen["params"] = params
+
+        def fit(self, data, verbosity=0):
+            target, treatment = next(iter(data.pairs.items()))
+            x = np.c_[np.nan_to_num(data.data[data.features].to_numpy()), data.data[treatment]]
+            self.coef = np.linalg.lstsq(np.c_[x, np.ones(len(x))], data.data[target], rcond=None)[0]
+            self._features = data.features
+
+        def calIBC(self, data):
+            seen["ibc"] = True
+
+        def predict(self, data, **kw):
+            target, treatment = next(iter(data.pairs.items()))
+            x = np.c_[np.nan_to_num(data.data[data.features].to_numpy()), data.data[treatment]]
+            seen["predict"] = kw
+            return pd.DataFrame({f"PRED_{target}": np.c_[x, np.ones(len(x))] @ self.coef})
+
+        def save_pmml(self, path, verbosity=0):
+            np.save(path + ".npy", self.coef)
+            open(path, "w").write(",".join(self._features))
+
+        def load_pmml(self, path):
+            self.coef = np.load(path + ".npy")
+            self._features = open(path).read().split(",")
+
+    mod.Data, mod.Model = Data, Model
+    monkeypatch.setitem(sys.modules, "ugboost", mod)
+    return seen
+
+
+def test_ugboost_trains_with_its_treatment_and_is_saved_as_pmml(frames, tmp_path, fake_ugboost):
+    cfg = _config(tmp_path, "ugboost", params={
+        "target_treatment": {"y": "trt"}, "algorithm": "ugbf", "degrees": [2], "max_depth": 3,
+        "constraints": [{"target": "y", "treatment": "trt", "type": "concave_ascending"}],
+        "predict": {"treatment_focus_values": {"y": [1000, 2000]}}})
+    cfg.validate()
+    result = Pipeline(cfg).run(frames=frames)
+    assert not [m.error for m in result.models if m.error]
+    assert all(m.model_path.endswith(".pmml") for m in result.models)
+    assert fake_ugboost["params"]["num_trees"] == 20 and fake_ugboost["ibc"]
+    assert fake_ugboost["params"]["constraints"][0]["type"] == "concave_ascending"
+    assert "target_treatment" not in fake_ugboost["params"]                   # ugboost.Data's, not Model's
+    assert fake_ugboost["predict"] == {"treatment_focus_values": {"y": [1000, 2000]}}
+    assert result.analysis.shap_ranking.empty                                 # no contributions: no ranks
+    # Scored again from the saved file, with the treatment beside the features
+    from validation.families import UGBoost
+
+    fam, base = UGBoost(), next(m for m in result.models if m.name == "base")
+    model = fam.load(base.model_path, cfg.model.params)
+    test = frames["test"]
+    scores = fam.predict(model, test[base.features].to_numpy(), fam.feature_names(model),
+                         columns=test[["trt"]].reset_index(drop=True))
+    assert np.allclose(scores, base.predictions["test"])
+
+
+def test_ugboost_says_what_it_needs(frames, tmp_path, fake_ugboost):
+    from validation.families import UGBoost
+
+    with pytest.raises(ValueError, match="target_treatment"):
+        UGBoost().fit({"train": np.zeros((3, 1))}, {"train": np.zeros(3)}, ["a"], {},
+                      num_boost_round=5)
+    with pytest.raises(ValueError, match="data.treatment"):
+        UGBoost().fit({"train": np.zeros((3, 1))}, {"train": np.zeros(3)}, ["a"],
+                      {"target_treatment": {"y": "trt"}}, num_boost_round=5)
+
+
+def test_without_ugboost_installed_the_message_says_where_it_is(monkeypatch):
+    from validation.families import UGBoost
+
+    monkeypatch.setitem(sys.modules, "ugboost", None)
+    with pytest.raises(ImportError, match="private environment"):
+        UGBoost().version()
+
+
+def test_the_screen_fits_the_same_family(frames, fake_ugboost):
+    from discovery.screen import Screener
+    from validation.families import UGBoost
+    from validation.metrics import calc_adj_gini
+
+    train, valid = frames["train"].head(800), frames["valid"].head(400)
+    base = [c for c in train.columns if c.startswith("old_")]
+    screener = Screener(train, valid, "y", base, {"target_treatment": {"y": "trt"}},
+                        score=calc_adj_gini, num_boost_round=10, family=UGBoost(), beside=["trt"])
+    assert np.isfinite(screener.base_score) and fake_ugboost["ibc"]
+
+
+def test_the_screen_and_the_evaluation_fit_the_same_objective_and_parameters():
+    """A config that gives no objective: both get the family's for the task - a
+    binary model is a binary:logistic one in the screen too, not xgboost's default."""
+    from validation.plugins import model_params
+
+    cfg = Config.from_dict({"run": {"seed": 7}, "model": {"task": "binary", "params": {"eta": 0.03}}})
+    params = model_params(cfg)
+    assert params["objective"] == "binary:logistic" and params["eta"] == 0.03 and params["seed"] == 7
+    own = Config.from_dict({"model": {"task": "binary", "params": {"objective": "binary:hinge", "seed": 1}}})
+    assert model_params(own)["objective"] == "binary:hinge" and model_params(own)["seed"] == 1

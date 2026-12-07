@@ -128,6 +128,7 @@ def _assemble(frames: Dict[str, pd.DataFrame], cfg: Config) -> Dataset:
         base + new + [cfg.data.target]
         + list(cfg.data.id_cols)
         + ([cfg.data.weight_col] if cfg.data.weight_col in reference.columns else [])
+        + ([cfg.data.treatment] if cfg.data.treatment else [])    # beside the features, for the family
     ))
 
     prepared = {}
@@ -187,6 +188,8 @@ def resolve_features(df: pd.DataFrame, cfg: FeatureConfig, data_cfg: DataConfig)
     reserved = set(cfg.exclude) | set(data_cfg.id_cols) | {data_cfg.target}
     if data_cfg.weight_col:
         reserved.add(data_cfg.weight_col)
+    if data_cfg.treatment:                     # a family's input beside the features, never one
+        reserved.add(data_cfg.treatment)
 
     def _resolve(names: List[str], prefix: Optional[str]) -> List[str]:
         out = [c for c in names if c not in reserved]

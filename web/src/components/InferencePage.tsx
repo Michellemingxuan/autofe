@@ -89,7 +89,7 @@ export const ahead = (c: CaseView) => {
 }
 
 /**
- * Step 3, inference results. When an evaluation ends, the target cases - the
+ * Step 4, inference results. When an evaluation ends, the target cases - the
  * ones the analyst cares about - are scored by its base model and by every model
  * it trained. Pick how a row is flagged; for each model, which cases it flags
  * sooner than base, and each case's scores row by row.

@@ -46,7 +46,7 @@ from agent.tools.linkage import engine_of
 from agent.workspace import Workspace
 from validation.data import clean_missing, read_frame
 
-__all__ = ["Inference", "build_ids", "case_materials", "infer_after_evaluation", "inference_result",
+__all__ = ["Inference", "build_ids", "case_materials", "features_on_cases", "parse_ids", "infer_after_evaluation", "inference_result",
            "list_inferences", "scored_variants"]
 
 _FIELD = re.compile(r"\{(\w+)(?::([^}]*))?\}")
@@ -85,6 +85,41 @@ def build_ids(rows: pd.DataFrame, template: str) -> pd.Series:
     if len(dupes):
         raise ValueError(f"the id template gives {len(dupes)} rows the same id as another "
                          f"(e.g. {dupes.iloc[0]}); add the column that tells them apart")
+    return out
+
+
+_DATE_PARTS = {"%Y": r"\d{4}", "%m": r"\d{2}", "%d": r"\d{2}", "%H": r"\d{2}", "%M": r"\d{2}",
+               "%S": r"\d{2}", "%y": r"\d{2}", "%j": r"\d{3}"}
+
+
+def parse_ids(ids: pd.Series, template: str) -> pd.DataFrame | None:
+    """The other way round from build_ids: a model id's parts - its case (the first
+    plain column) and its time (the first date) - read back out of the id. None when
+    the template names no case or the ids do not have its form."""
+    fields = _FIELD.findall(template or "")
+    case = next((c for c, f in fields if not f), None)
+    when = next(((c, f) for c, f in fields if f), None)
+    if not case:
+        return None
+    pattern, pos = "", 0
+    for match in _FIELD.finditer(template):
+        column, fmt = match.groups()
+        pattern += re.escape(template[pos:match.start()])
+        if fmt:
+            piece = re.escape(fmt)
+            for code, rx in _DATE_PARTS.items():
+                piece = piece.replace(re.escape(code), rx)
+            pattern += f"(?P<{column}>{piece})"
+        else:
+            pattern += f"(?P<{column}>.+?)"
+        pos = match.end()
+    pattern += re.escape(template[pos:])
+    parts = ids.astype(str).str.extract(f"^{pattern}$")
+    if parts[case].isna().mean() > 0.5:
+        return None
+    out = pd.DataFrame({"_case": parts[case]}, index=ids.index)
+    out["_time"] = (pd.to_datetime(parts[when[0]], format=when[1], errors="coerce") if when
+                    else pd.NaT)
     return out
 
 
@@ -192,8 +227,69 @@ def preview(ws: Workspace) -> dict[str, Any]:
             "id_example": str(rows[ws.id_col].iloc[0]) if len(rows) else None,
             "model_id_example": str(ws.screen[ws.id_col].iloc[0]),
             "missing_base": [c for c in ws.base_features if c not in rows.columns],
+            # What the cases carry beyond the model's columns: an event date, scores.
+            "extra_columns": [{"name": c, "numeric": bool(pd.api.types.is_numeric_dtype(rows[c]))}
+                              for c in rows.columns if not c.startswith("_")
+                              and c not in {ws.id_col, *ws.base_features}
+                              and not rows[c].astype(str).equals(rows["_case"])],   # the case id
             "per_case": {"min": int(rows.groupby("_case").size().min()),
                          "max": int(rows.groupby("_case").size().max())} if len(rows) else None}
+
+
+def features_on_cases(ws: Workspace, rows: pd.DataFrame, materials: dict[str, Any],
+                      specs: dict[str, dict[str, Any]], base_path: Path, run, emit) -> pd.DataFrame:
+    """Feature scripts on the cases' rows: each linkage once, then each aggregate, then
+    each script - ``specs`` by column, as the pool or an evaluation keeps them.
+    ``run(code, mode, **kwargs)`` runs one script (on ``base_path``), ``emit`` logs."""
+    base_path.parent.mkdir(parents=True, exist_ok=True)
+    rows[[ws.id_col, *[c for c in ws.base_features if c in rows.columns]]].to_parquet(
+        base_path, index=False)
+    raw = {n: s["path"] for n, s in materials["sources"].items() if s["state"] == "provided"}
+    linked: dict[tuple[str, str], str] = {}
+    for source, code in sorted({(s, f["linkage"][s]) for f in specs.values() for s in f["sources"]}):
+        if source not in raw:
+            raise ValueError(f"the cases have no history of {source}, which the features read - "
+                             "give its path in Setup, Target cases")
+        _, result = run(code, "linkage", engine=engine_of(code), intent="infer",
+                        title=f"linkage for {source}", raw=raw, source=source)
+        if not result.ok:
+            raise RuntimeError(f"linkage for {source} failed on the cases: {result.error}")
+        linked[(source, code)] = result.out_path
+        n = pd.read_parquet(result.out_path, columns=[ws.id_col])[ws.id_col].nunique()
+        emit("infer_log", message=f"{source}: history for {n:,} of {len(rows):,} case rows")
+    summaries: dict[tuple, str] = {}
+    for f in specs.values():
+        for name, spec in (f.get("aggregates") or {}).items():
+            linkage = f["linkage"][spec["source"]]
+            if spec_key(spec, linkage) in summaries:
+                continue
+            if spec["source"] not in raw:
+                raise ValueError(f"the cases have no history of {spec['source']}, which the "
+                                 f"aggregate {name} summarises - give its path in Setup, "
+                                 "Target cases")
+
+            def one(code: str, mode: str, **kwargs: Any):
+                return run(code, mode, intent="infer", **kwargs)
+
+            summary, joined = materialise_aggregate(
+                one, name, spec, linkage, raw[spec["source"]], engine=f["engine"],
+                linkage_engine=engine_of(linkage), where="on the cases")
+            failed = summary if not summary.ok else joined
+            if not failed.ok:
+                raise RuntimeError(f"the aggregate {name} failed on the cases: {failed.error}")
+            summaries[spec_key(spec, linkage)] = joined.out_path
+    out = rows[[ws.id_col]].copy()
+    for column, f in specs.items():
+        _, result = run(f["code"], "feature", engine=f["engine"], intent="infer",
+                        level=f.get("level"), title=f"{column} on the cases",
+                        sources={**{s: linked[(s, f["linkage"][s])] for s in f["sources"]},
+                                 **{a: summaries[spec_key(spec, f["linkage"][spec["source"]])]
+                                    for a, spec in (f.get("aggregates") or {}).items()}})
+        if not result.ok:
+            raise RuntimeError(f"{column} failed on the cases: {result.error}")
+        values = pd.read_parquet(result.out_path).set_index(ws.id_col)[f["name"]]
+        out[column] = out[ws.id_col].map(values)
+    return out
 
 
 # --------------------------------------------------------- what can be scored
@@ -210,14 +306,16 @@ def scored_variants(ws: Workspace, eval_id: str) -> list[dict[str, Any]]:
     started = next((e for e in events if e["event"] == "eval_started"), None)
     if done is None or started is None:
         return []
+    from validation.families import model_file
+
     models = Path(done.get("output_dir") or "") / "models"
-    if not (models / "base.json").exists():
+    if model_file(models, "base") is None:
         return []
     removed = removed_variants(events)
     out = []
     for r in done.get("comparison") or []:
         v = r["variant"]
-        if v == "base" or v in removed or not (models / f"{v}.json").exists():
+        if v == "base" or v in removed or model_file(models, v) is None:
             continue
         name = v.split("__", 1)[1]
         combo = v.startswith("combo__")
@@ -292,58 +390,10 @@ class Inference:
 
     def features(self, rows: pd.DataFrame, materials: dict[str, Any]) -> pd.DataFrame:
         """The new columns on the cases' rows: each linkage once, then each script."""
-        ws = self.ws
         base_path = self.folder / "cases_base.parquet"
-        rows[[ws.id_col, *[c for c in ws.base_features if c in rows.columns]]].to_parquet(
-            base_path, index=False)
-        specs = self._specs()
-        raw = {n: s["path"] for n, s in materials["sources"].items() if s["state"] == "provided"}
-        linked: dict[tuple[str, str], str] = {}
-        for source, code in sorted({(s, f["linkage"][s]) for f in specs.values() for s in f["sources"]}):
-            if source not in raw:
-                raise ValueError(f"the cases have no history of {source}, which the features read - "
-                                 "give its path in Setup, Target cases")
-            _, result = self._run(code, "linkage", base_path, engine=engine_of(code),
-                                  intent="infer", title=f"linkage for {source}",
-                                  raw=raw, source=source)
-            if not result.ok:
-                raise RuntimeError(f"linkage for {source} failed on the cases: {result.error}")
-            linked[(source, code)] = result.out_path
-            n = pd.read_parquet(result.out_path, columns=[ws.id_col])[ws.id_col].nunique()
-            self.emit("infer_log", message=f"{source}: history for {n:,} of {len(rows):,} case rows")
-        summaries: dict[tuple, str] = {}
-        for f in specs.values():
-            for name, spec in (f.get("aggregates") or {}).items():
-                linkage = f["linkage"][spec["source"]]
-                if spec_key(spec, linkage) in summaries:
-                    continue
-                if spec["source"] not in raw:
-                    raise ValueError(f"the cases have no history of {spec['source']}, which the "
-                                     f"aggregate {name} summarises - give its path in Setup, "
-                                     "Target cases")
-
-                def run(code: str, mode: str, **kwargs: Any):
-                    return self._run(code, mode, base_path, intent="infer", **kwargs)
-
-                summary, joined = materialise_aggregate(
-                    run, name, spec, linkage, raw[spec["source"]], engine=f["engine"],
-                    linkage_engine=engine_of(linkage), where="on the cases")
-                failed = summary if not summary.ok else joined
-                if not failed.ok:
-                    raise RuntimeError(f"the aggregate {name} failed on the cases: {failed.error}")
-                summaries[spec_key(spec, linkage)] = joined.out_path
-        out = rows[[ws.id_col]].copy()
-        for column, f in specs.items():
-            _, result = self._run(f["code"], "feature", base_path, engine=f["engine"],
-                                  intent="infer", level=f.get("level"), title=f"{column} on the cases",
-                                  sources={**{s: linked[(s, f["linkage"][s])] for s in f["sources"]},
-                                           **{a: summaries[spec_key(spec, f["linkage"][spec["source"]])]
-                                              for a, spec in (f.get("aggregates") or {}).items()}})
-            if not result.ok:
-                raise RuntimeError(f"{column} failed on the cases: {result.error}")
-            values = pd.read_parquet(result.out_path).set_index(ws.id_col)[f["name"]]
-            out[column] = out[ws.id_col].map(values)
-        return out
+        return features_on_cases(self.ws, rows, materials, self._specs(), base_path,
+                                 run=lambda code, mode, **kw: self._run(code, mode, base_path, **kw),
+                                 emit=self.emit)
 
     def run(self) -> dict[str, Any]:
         self.emit("infer_started", eval_id=self.eval_id, variants=self.variants,
@@ -365,8 +415,12 @@ class Inference:
             for name in names:
                 frame[f"score__{name}"] = self._score(name, frame)
             target = self.ws.target if self.ws.target in frame.columns else None
+            # The scores the cases carry and their event date stay, for the Preliminary page.
+            tc = self.ws.cfg.discovery.additional_data.target_cases
+            beside = [c for c in dict.fromkeys([*tc.compare, *([tc.event_column] if tc.event_column else [])])
+                      if c in frame.columns and c not in self.columns]
             keep = [self.ws.id_col, "_case", "_time", "_t", *self.columns, *([target] if target else []),
-                    *(f"score__{n}" for n in names)]
+                    *beside, *(f"score__{n}" for n in names)]
             frame[keep].to_parquet(self.folder / "scores.parquet", index=False)
             summaries = {v["variant"]: summarise(frame, target, cutoffs["base"], v["variant"],
                                                  cutoffs[v["variant"]])
@@ -385,11 +439,14 @@ class Inference:
 
     # ------------------------------------------------------------ the models
     def _score(self, variant: str, frame: pd.DataFrame) -> np.ndarray:
-        import xgboost as xgb
+        from validation.families import model_file
+        from validation.plugins import family_for
 
-        booster = xgb.Booster()
-        booster.load_model(str(self.models / f"{variant}.json"))
-        names = list(booster.feature_names or [])
+        cfg = self.ws.cfg
+        fam = family_for(cfg)
+        params = {**fam.defaults(cfg.model.task), **cfg.model.params}
+        model = fam.load(model_file(self.models, variant), params)
+        names = fam.feature_names(model) or []
         data = self.ws.cfg.data
         suffix = data.missing_indicators.suffix
         matrix = pd.DataFrame(index=frame.index)
@@ -406,9 +463,10 @@ class Inference:
                 matrix[name] = matrix[name[: -len(suffix)]].isna().astype("int8")
         best = next((r.get("best_iteration") for r in self.done.get("comparison") or []
                      if r["variant"] == variant), None)
-        dm = xgb.DMatrix(matrix.to_numpy(dtype=np.float32), feature_names=names, missing=np.nan)
-        kwargs = {"iteration_range": (0, int(best) + 1)} if best is not None else {}
-        return booster.predict(dm, **kwargs)
+        beside = (frame[[data.treatment]].reset_index(drop=True)
+                  if data.treatment and data.treatment in frame.columns else None)
+        return fam.predict(model, matrix.to_numpy(dtype=np.float32), names,
+                           best_iteration=int(best) if best is not None else None, columns=beside)
 
     def _cutoffs(self, names: list[str]) -> dict[str, dict[str, float]]:
         """Each model's flag cutoff at every share: the score of its top share of

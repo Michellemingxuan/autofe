@@ -6,7 +6,7 @@ import { signed } from './EvalPanel'
 import s from './EvaluatePage.module.css'
 
 /**
- * Step 3, the feature set. Every verified feature from every direction, in one
+ * Step 3, the feature pool. Every verified feature from every direction, in one
  * pool. Pick any - singly, or grouped into combinations - and the pipeline trains
  * base + each on the full splits and scores them on test, the out-of-time
  * hold-out. The run and its results open on the Results page.
@@ -120,8 +120,8 @@ export function EvaluatePage({ onStarted }: { onStarted: (id: string) => void })
   return (
     <div className={s.page}>
       <header className={s.header}>
-        <span className={`eyebrow ${s.eyebrow}`}>Step 3 · Evaluate</span>
-        <h1 className={s.title}>Feature set</h1>
+        <span className={`eyebrow ${s.eyebrow}`}>Step 3 · Pools</span>
+        <h1 className={s.title}>Feature pool</h1>
       </header>
 
       <div className={s.body}>

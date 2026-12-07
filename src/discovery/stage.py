@@ -32,6 +32,7 @@ from discovery.prompt import describe_columns, low_variation_columns
 from discovery.sandbox import CandidateError, apply_code, validate_single_column
 from discovery.screen import Screener
 from discovery.strategies import REGISTRY as STRATEGIES, LLMSettings, PromptContext
+from validation.plugins import family_for, model_params
 from validation.data import Dataset, clean_missing, read_frame
 from validation.logging_utils import get_logger
 from validation.metrics import calc_adj_gini, capture_rate
@@ -426,7 +427,7 @@ def run_discovery_stage(
         valid,
         dataset.target,
         base_features,
-        cfg.model.params or {},
+        model_params(cfg),                 # the evaluation's family, objective and parameters
         score=score_fn,
         num_boost_round=discovery_cfg.screen_boost_rounds,
         nthread=1,
@@ -435,6 +436,8 @@ def run_discovery_stage(
         # Description -> identifier, so indexing by meaning is answered with the
         # key to use rather than a KeyError.
         column_aliases={v: k for k, v in _column_descriptions(discovery_cfg).items()},
+        family=None if cfg.model.family == "xgboost" else family_for(cfg),
+        beside=[cfg.data.treatment] if cfg.data.treatment else [],
     )
 
     # --- the proposer --------------------------------------------------------

@@ -243,7 +243,7 @@ const STEP_TEXT: Record<string, { title: string; what: string }> = {
   feature_selection: { title: 'Screen the features',
     what: 'Spearman and mutual-information screens on train. A flagged feature still goes on unless the gates are enforced.' },
   modeling: { title: 'Train the models',
-    what: 'XGBoost on train: base, base + each feature, and base + each combination. Valid stops the training.' },
+    what: 'The model family on train: base, base + each feature, and base + each combination. Valid stops the training.' },
   analysis: { title: 'Score on test',
     what: 'Gini, capture rates and SHAP ranks on test - the out-of-time hold-out, used here for the first time.' },
   verdict: { title: 'Apply the gates',

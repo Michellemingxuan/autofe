@@ -26,8 +26,13 @@ export type SetupField = {
   key: string
   label: string
   kind: 'path' | 'file' | 'files' | 'text' | 'longtext' | 'number' | 'bool' | 'select' | 'numbers'
+    | 'texts' | 'yaml' | 'checks'
   upload?: 'context' | 'source_schema' | 'scope_file' | 'scope_note' | 'shot_spec' | 'shot_table'
   options?: string[]
+  // A metric choice: what the page shows of it, and the tasks it is for (null: every task)
+  option_info?: Record<string, { label: string; help: string; tasks: string[] | null
+                                 higher_is_better: boolean; source: string }>
+  fixed?: string[]               // always on, shown beside the choices
   int?: boolean
   section?: string
   source_file?: string | null    // a target cases history: its dataset's own file name
@@ -39,8 +44,8 @@ export type SetupField = {
 }
 
 export type SetupBlock = {
-  key: 'task' | 'model_folder' | 'model' | 'shots' | 'context' | 'folder' | 'additional' | 'scope' | 'evaluation'
-    | 'cases_folder' | 'target_cases'
+  key: 'task' | 'model_folder' | 'model' | 'shots' | 'context' | 'folder' | 'additional' | 'scope' | 'evaluation' | 'preliminary'
+    | 'warehouse' | 'cases_folder' | 'target_cases'
   title: string
   help: string
   folder: boolean
@@ -87,6 +92,22 @@ export type Params = {
   levels: Level[]
   sources: string[]
   ideas_per_round?: number          // ideas asked for at a time; more rounds for a large K
+  cases?: string[] | null           // wiki case ids of one area: their patterns direct the run
+  screen_metrics?: Record<string, number> | null   // metric -> the gain it must clear
+}
+
+/** A metric a run may screen on: a registered one of the model's task, or capture rate. */
+export type ScreenMetricChoice = { name: string; label: string; help: string; higher_is_better: boolean
+                                   source: string }
+
+/** A reviewed case of the wiki a run can be drawn from. */
+export type WikiCase = {
+  case_id: string
+  page: string
+  area: string                      // its domain/subdomain
+  title: string
+  summary: string
+  patterns: string[]                // the themes of its Patterns
 }
 
 export type Workspace = {
@@ -105,7 +126,7 @@ export type Workspace = {
   scope_notes: { name: string; chars: number }[]
   shots: ShotCategory[]
   defaults: Omit<Params, 'sources'> & { level_weights?: number[] }
-  choices: { models: string[]; engines: string[]; levels: Level[] }
+  choices: { models: string[]; engines: string[]; levels: Level[]; screen_metrics?: ScreenMetricChoice[] }
   active_run: string | null
   queued_runs?: number                // runs waiting in line for room
   active_linkage: string | null
@@ -420,9 +441,30 @@ export type BaseModelCard = {
   splits: string[]
   gini: Record<string, number | null>
   capture: Record<string, Record<string, number | null>>
+  metrics?: Record<string, Record<string, number | null>>   // further registered metrics, per split
+  family?: string                                           // the model family it trained
   data: Record<string, { rows: number; default_rate: number }>
   drivers: { feature: string; share: number }[]
-  params: { max_depth: number | null; eta: number | null; num_boost_round: number | null }
+  params: Record<string, number | string | null>
+}
+
+/** A registered model family, metric or group statistic (validation.plugins). */
+export type PluginEntry = {
+  name: string
+  label: string
+  help: string
+  format: 'number' | 'signed' | 'pct' | 'signed_pct'
+  higher_is_better: boolean
+  source: string                    // 'built-in', or the use case's plugins file
+}
+
+export type Plugins = {
+  families: PluginEntry[]
+  metrics: PluginEntry[]
+  statistics: PluginEntry[]
+  family: string                    // the config's model family
+  measured: string[]                // the metrics evaluations measure beside Gini and capture
+  plugin_files: string[]
 }
 
 /** One evaluated variant - base + a feature, or base + a combination - from one evaluation. */
@@ -443,6 +485,7 @@ export type EvalResult = {
   screen_gain: number | null
   gini_gain: number | null
   capture_gain: Record<string, number | null>
+  metric_gain?: Record<string, number | null>   // each further metric's gain over base, on test
   shap: ShapRank[]
   verdict: string | null
   reason: string
@@ -479,6 +522,7 @@ export type TargetCases = {
   id_example?: string | null
   model_id_example?: string
   missing_base?: string[]
+  extra_columns?: { name: string; numeric: boolean }[]   // beyond the model's columns
   per_case?: { min: number; max: number } | null
 }
 
@@ -566,4 +610,28 @@ export type ThemePool = {
   ready: boolean                      // the task is described
   generating: boolean
   error: string | null
+}
+
+/** One bin of a series over the days before the event: the cases' spread there,
+ *  and (z) the same in the negatives' standard deviations from their mean. */
+export type CurvePoint = { days: number; n: number; median?: number; mean?: number; q25?: number
+                           q75?: number; z?: number; z25?: number; z75?: number }
+
+/** The Preliminary page: pool features on the target cases against non-cases. */
+export type PreliminarySide = 'positive' | 'negative'
+export type Timeline = ({ days: number } & Record<string, number | null>)[]
+export type Preliminary = {
+  bin_days: number
+  window: number
+  features: { column: string; key: string; name: string; run_id: string }[]
+  compare: string[]                        // the scores the cases carry (cdss, tsr ...)
+  groups: { positive: number; negative: number }
+  event: string                            // what a case lines up on
+  // series -> statistic -> value; with the separating threshold (cutoff, cutoff_side '>=' | '<=')
+  // and the share of each group past it (react_pos, react_neg)
+  stats: Record<string, Record<string, number | string | null>>
+  negatives: Record<string, { n: number; mean?: number; median?: number; q25?: number; q75?: number; std?: number }>
+  curves: Record<PreliminarySide, Record<string, CurvePoint[]>>
+  timelines: Record<PreliminarySide, Record<string, Timeline>>   // case -> its rows
+  notes: string[]
 }

@@ -8,6 +8,7 @@ import { EvaluatePage } from './components/EvaluatePage'
 import { ResultsPage } from './components/ResultsPage'
 import { RequestsPage } from './components/RequestsPage'
 import { InferencePage } from './components/InferencePage'
+import { PreliminaryPage } from './components/PreliminaryPage'
 import { LoggingBoard } from './components/LoggingBoard'
 import { Intro } from './components/Intro'
 import type { Workspace } from './types'
@@ -15,11 +16,13 @@ import s from './App.module.css'
 
 // The journey: 1. Setup - point at the data, confirm each source's linkage;
 // 2. Discover - run directions that generate verified features;
-// 3. Evaluate - the feature set: pick single features and combinations, judge
-//    them on test; the request set gathers every kept data request; Results lists
-//    every variant ever evaluated, with its details; Inference scores the target
-//    cases with base and with base + new features.
-export type Page = 'setup' | 'discover' | 'evaluate' | 'requests' | 'results' | 'inference'
+// 3. Pools - the feature pool: every verified feature, to pick single features and
+//    combinations from into an evaluation; the request pool gathers every kept data
+//    request; 4. Evaluate - Preliminary sets pool features on the target cases
+//    against non-cases, before any evaluation; Results lists every variant ever
+//    evaluated, with its details; Inference scores the target cases with base and
+//    with base + new features.
+export type Page = 'setup' | 'discover' | 'evaluate' | 'requests' | 'results' | 'inference' | 'preliminary'
 export type Route = { page: Page; id: string | null; direction: string | null }
 
 // The route lives in the hash - #/discover/<run>, #/results/<evaluation>[.<variant>] - so a
@@ -31,7 +34,7 @@ function readRoute(): Route {
   const path = queryIndex < 0 ? hash : hash.slice(0, queryIndex)
   const query = new URLSearchParams(queryIndex < 0 ? '' : hash.slice(queryIndex + 1))
   const [, page, id] = path.split('/')
-  const known: Page[] = ['setup', 'discover', 'evaluate', 'requests', 'results', 'inference']
+  const known: Page[] = ['setup', 'discover', 'evaluate', 'requests', 'results', 'inference', 'preliminary']
   return {
     page: known.includes(page as Page) ? (page as Page) : 'setup',
     id: id || null,
@@ -117,6 +120,7 @@ export function App() {
         {route.page === 'requests' && <RequestsPage />}
         {route.page === 'results' && <ResultsPage selected={route.id} />}
         {route.page === 'inference' && <InferencePage selected={route.id} />}
+        {route.page === 'preliminary' && <PreliminaryPage />}
       </main>
       {board && <LoggingBoard onClose={() => setBoard(false)} />}
     </div>

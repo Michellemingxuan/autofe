@@ -50,7 +50,7 @@ from agent.tools.linkage import engine_of
 from agent.workspace import Workspace
 from validation.data import read_frame
 from validation.pipeline import Pipeline
-from validation.stages.analysis import _pct_label
+from validation.stages.analysis import _pct_label, extra_metrics
 
 __all__ = ["Evaluation", "EvaluationProcess", "base_model_card", "feature_pool", "list_evaluations",
            "evaluation_results", "evaluation_status", "removed_variants", "combinations_of", "TOGETHER", "score_cutoffs", "untrained", "FLAG_SHARES",
@@ -217,12 +217,26 @@ def base_model_card(ws: Workspace, top: int = 100) -> dict[str, Any] | None:
             "best_iteration": base.get("best_iteration"), "splits": splits,
             "gini": {s: base.get(f"adj_gini_{s}") for s in splits},
             "capture": {p: {s: base.get(f"capture_{p}_{s}") for s in splits} for p in percents},
+            "metrics": {m: {s: base.get(f"{m}_{s}") for s in splits} for m in _metric_names(done)},
+            "family": done.get("family") or "xgboost",
             "data": rows, "drivers": drivers,
-            "params": {"max_depth": ws.cfg.model.params.get("max_depth"),
-                       "eta": ws.cfg.model.params.get("eta"),
-                       "num_boost_round": ws.cfg.model.num_boost_round},
+            "params": ({"max_depth": ws.cfg.model.params.get("max_depth"),
+                        "eta": ws.cfg.model.params.get("eta"),
+                        "num_boost_round": ws.cfg.model.num_boost_round}
+                       if (done.get("family") or "xgboost") == "xgboost" else
+                       {k: v for k, v in ws.cfg.model.params.items()
+                        if isinstance(v, (int, float, str)) and k != "target_treatment"}),
         })
     return None
+
+
+def _metric_names(done: dict[str, Any]) -> list[str]:
+    """The registered metrics an evaluation measured beside Gini and capture."""
+    if done.get("metric_names") is not None:
+        return list(done["metric_names"])
+    return sorted({m.group(1) for r in done.get("comparison") or [] for k in r
+                   if (m := re.fullmatch(r"(.+)_gain_test", k))
+                   and not m.group(1).startswith(("gini", "capture"))})
 
 
 def evaluation_results(ws: Workspace) -> list[dict[str, Any]]:
@@ -280,6 +294,8 @@ def evaluation_results(ws: Workspace) -> list[dict[str, Any]]:
                                          else screen_gini.get(feature.get("key"))),
                 "gini_gain": r.get("gini_gain_test"),
                 "capture_gain": {p: r.get(f"capture_gain_{p}_test") for p in percents},
+                # Each further metric's gain over base on test (validation.plugins).
+                "metric_gain": {m: r.get(f"{m}_gain_test") for m in _metric_names(done)},
                 "shap": (done.get("shap_ranks") or {}).get(variant, []),
                 "verdict": verdict.get("verdict") or r.get("verdict"),
                 "reason": verdict.get("reason") or r.get("reason", ""),
@@ -505,7 +521,14 @@ class Evaluation:
         logging.getLogger("validation").addHandler(handler)
         try:
             self.emit("eval_log", message="computing the features on every split")
-            frames = self.materialise()
+            # The full data in BigQuery (agent.warehouse): each feature as checked SQL,
+            # exported and downloaded; else every script here, over the local splits.
+            if self.ws.cfg.agent.warehouse.enabled:
+                from agent import warehouse
+
+                frames = warehouse.materialise(self)
+            else:
+                frames = self.materialise()
             stats = self._feature_stats(frames)
             cfg = copy.deepcopy(self.ws.cfg)
             cfg.discovery.enabled = False
@@ -562,8 +585,10 @@ class Evaluation:
                 if not more.empty:
                     shap = pd.concat([shap, more[more["variant"] == variant]], ignore_index=True)
             models += [m for m in extra.models if m.name == variant]
-            kept = Path(extra.output_dir) / "models" / f"{variant}.json"
-            if kept.exists():
+            from validation.families import model_file
+
+            kept = model_file(Path(extra.output_dir) / "models", variant)
+            if kept is not None:
                 (Path(result.output_dir) / "models").mkdir(parents=True, exist_ok=True)
                 shutil.copy(kept, Path(result.output_dir) / "models" / kept.name)
         payload = {
@@ -582,6 +607,9 @@ class Evaluation:
             "added_combinations": ({added["name"]: {k: added[k] for k in ("keys", "columns")}}
                                    if added and added.get("columns") else {}),
             "together_note": (added or {}).get("note"),
+            # The model family, and the registered metrics measured beside Gini and capture.
+            "family": cfg.model.family,
+            "metric_names": extra_metrics(cfg),
         }
         self.emit("eval_done", **payload)
         return payload

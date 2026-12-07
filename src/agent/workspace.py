@@ -556,7 +556,8 @@ class Workspace:
         """Fit the baseline once, on first use.
 
         It scores Gini and, off the same fits, capture rate at the top
-        ``discovery.capture_percent`` - the two gains the analyst gates on.
+        ``discovery.capture_percent`` and every registered metric of the task - a
+        run gates on the ones it chose (RunParams.screen_metrics).
         """
         if self._screener is None:
             d = self.cfg.discovery
@@ -570,15 +571,27 @@ class Workspace:
             # it only stops a ranked copy. The discovery stage keeps its own limit.
             if self.cfg.agent.checks.max_model_rho is not None and redundancy is not None:
                 redundancy = max(redundancy, REBUILT)
-            cols = [self.target, *self.base_features]
+            # The model the evaluation fits: its family, objective and parameters
+            # (validation.plugins.model_params) - a screen gain describes that model.
+            from validation import plugins
+            from validation.plugins import family_for, model_params
+
+            fam = family_for(self.cfg)
+            params = model_params(self.cfg)
+            beside = [self.cfg.data.treatment] if self.cfg.data.treatment else []
+            cols = [self.target, *self.base_features, *beside]
             self._screener = Screener(
                 self.screen.iloc[: self.n_screen_train][cols],
                 self.screen.iloc[self.n_screen_train:][cols],
-                self.target, self.base_features, self.cfg.model.params,
+                self.target, self.base_features, params,
                 score=calc_adj_gini, num_boost_round=d.screen_boost_rounds,
-                also_score={"capture": lambda df, y, p: capture_rate(df, y, p, pct)},
+                also_score={"capture": lambda df, y, p: capture_rate(df, y, p, pct),
+                            # every registered metric of the task: a run gates on its choice
+                            **{n: plugins.METRICS[n].fn for n in plugins.metrics_for(self.cfg.model.task)
+                               if n != "adj_gini"}},
                 nthread=self.cfg.model.threads_per_model or 1,
-                spike_factor=d.spike_factor, redundancy_max_abs=redundancy)
+                spike_factor=d.spike_factor, redundancy_max_abs=redundancy,
+                family=None if fam.name == "xgboost" else fam, beside=beside)
         return self._screener
 
     def write_base(self, path: Path) -> Path:

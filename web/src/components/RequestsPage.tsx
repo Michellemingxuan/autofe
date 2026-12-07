@@ -12,7 +12,7 @@ type Filter = 'all' | string
 const scopeLabel = (scope: string) => (scope === BEYOND ? 'beyond scope' : `${scope} · SQL`)
 
 /**
- * Step 3, the request set. Every data request a direction kept - its challenge
+ * Step 3, the request pool. Every data request a direction kept - its challenge
  * found the data missing - from every run, in one place: what to take to the
  * data owners. Within a scope (CAS, say) a request carries validated SQL; beyond
  * scope, a description of the data it needs.
@@ -48,8 +48,8 @@ export function RequestsPage() {
   return (
     <div className={s.page}>
       <header className={s.header}>
-        <span className={`eyebrow ${s.eyebrow}`}>Step 3 · Evaluate</span>
-        <h1 className={s.title}>Request set</h1>
+        <span className={`eyebrow ${s.eyebrow}`}>Step 3 · Pools</span>
+        <h1 className={s.title}>Request pool</h1>
       </header>
 
       <div className={s.body}>

@@ -57,7 +57,7 @@ from pathlib import Path
 from typing import Any
 
 __all__ = ["WIKI_DIR", "SEED_DIR", "Page", "Access", "pages", "index", "search", "read",
-           "access_for", "brief_index", "frontmatter", "ensure_wiki", "git", "CASE_SECTIONS",
+           "access_for", "chosen_cases", "brief_index", "frontmatter", "ensure_wiki", "git", "CASE_SECTIONS",
            "sections", "patterns", "DOMAINS", "WRITE_LOCK"]
 
 WIKI_DIR = Path(__file__).resolve().parents[2] / "wiki"
@@ -112,9 +112,10 @@ def git(root: Path, *args: str, check: bool = True) -> str:
     return done.stdout
 
 
-def ensure_wiki(root: Path = WIKI_DIR) -> Path:
+def ensure_wiki(root: Path | None = None) -> Path:
     """The wiki as a git repository: made from the seed on first use - pages already
     there are kept - and its engines copied from the code when they changed."""
+    root = root or WIKI_DIR
     root = Path(root)
     fresh = not (root / ".git").exists()
     added = []                                  # seed files the wiki did not have
@@ -191,8 +192,9 @@ def _summary(meta: dict[str, str], body: str) -> str:
     return ""
 
 
-def pages(root: Path = WIKI_DIR) -> dict[str, Page]:
+def pages(root: Path | None = None) -> dict[str, Page]:
     """Every page of the wiki, by id. The raw folder is not part of it."""
+    root = root or WIKI_DIR
     out = {}
     for path in sorted(Path(root).rglob("*.md")):
         parts = path.relative_to(root).with_suffix("").parts
@@ -209,8 +211,9 @@ def pages(root: Path = WIKI_DIR) -> dict[str, Page]:
     return out
 
 
-def index(root: Path = WIKI_DIR) -> list[dict[str, Any]]:
+def index(root: Path | None = None) -> list[dict[str, Any]]:
     """The catalog of every page, written to ``index.json`` when it changed."""
+    root = root or WIKI_DIR
     entries = [p.entry() for p in pages(root).values()]
     path = Path(root) / "index.json"
     text = json.dumps(entries, indent=2) + "\n"
@@ -245,15 +248,26 @@ def within(page: Page, area: str | None) -> bool:
 
 @dataclass
 class Access:
-    """What one model may read: its home domain, and how much of the others."""
+    """What one model may read: its home domain, and how much of the others. A run
+    drawn from chosen cases (``cases``, ids, of one subdomain ``case_area``) reads
+    those cases and none of the area's others - the cases summary and the subpages
+    stay open."""
     home: str | None = None
     model: str | None = None
     cross_domain_cases: str = "summary"       # summary | open
+    cases: frozenset[str] | None = None       # lower-cased case ids; None = no choice
+    case_area: str | None = None
 
     def refusal(self, page: Page) -> str | None:
         """Why the model may not read a page, or None when it may."""
         if page.kind == "experiment" and page.domain != self.model:
             return f"{page.id} reflects on the model {page.domain!r}, not this one"
+        if page.kind == "case" and self.cases is not None:
+            if (page.case_id or "").lower() in self.cases:
+                return None
+            if within(page, self.case_area):
+                return (f"{page.id} is held out: this run is drawn from its chosen cases "
+                        f"({', '.join(sorted(self.cases))}), not the area's others")
         if page.kind == "case" and not within(page, self.home) and self.cross_domain_cases != "open":
             return (f"{page.id} is a case of {page.domain!r}, a cross-domain for this model "
                     f"(home: {self.home or 'none set'}) - its cases are closed. Read "
@@ -261,10 +275,34 @@ class Access:
         return None
 
 
-def access_for(cfg: Any) -> Access:
-    """A model's access, from its config's ``agent.wiki``."""
+def access_for(cfg: Any, cases: list[str] | None = None, root: Path | None = None) -> Access:
+    """A model's access, from its config's ``agent.wiki`` - and a run's chosen cases."""
     wiki = cfg.agent.wiki
-    return Access(home=wiki.domain, model=cfg.run.name, cross_domain_cases=wiki.cross_domain_cases)
+    access = Access(home=wiki.domain, model=cfg.run.name, cross_domain_cases=wiki.cross_domain_cases)
+    if cases:
+        chosen = chosen_cases(cases, root or WIKI_DIR)
+        access.cases = frozenset(p.case_id.lower() for p in chosen)
+        access.case_area = chosen[0].domain
+    return access
+
+
+def chosen_cases(cases: list[str], root: Path | None = None) -> list[Page]:
+    """The case pages of a run's chosen ids - all of one subdomain, each with its
+    patterns; a ValueError says what is wrong."""
+    by_id = {p.case_id.lower(): p for p in pages(root or WIKI_DIR).values()
+             if p.kind == "case" and p.case_id}
+    ids = list(dict.fromkeys(c.strip() for c in cases if c and c.strip()))
+    missing = [c for c in ids if c.lower() not in by_id]
+    if missing:
+        raise ValueError(f"no case page for {', '.join(missing)} in the wiki")
+    found = [by_id[c.lower()] for c in ids]
+    areas = sorted({p.domain for p in found})
+    if len(areas) > 1:
+        raise ValueError(f"the cases are of several areas ({', '.join(areas)}): choose cases of one")
+    bare = [p.case_id for p in found if not patterns(p)]
+    if bare:
+        raise ValueError(f"{', '.join(bare)} has no Patterns to draw directions from")
+    return found
 
 
 def _words(text: str) -> list[str]:
@@ -272,9 +310,10 @@ def _words(text: str) -> list[str]:
 
 
 def search(query: str, access: Access, domain: str = "", kind: str = "", limit: int = 8,
-           root: Path = WIKI_DIR) -> dict[str, Any]:
+           root: Path | None = None) -> dict[str, Any]:
     """The pages the model may read that best match a query, by BM25 over their
     title, summary and body (the title and summary count three and two times)."""
+    root = root or WIKI_DIR
     terms = list(dict.fromkeys(_words(query)))
     if not terms:
         return {"ok": False, "error": "give some words to search for, e.g. \"bust out spend\""}
@@ -309,8 +348,9 @@ def _lines(body: str, terms: list[str], n: int = 2) -> list[str]:
     return [line[:240] for hits, _, line in ranked[:n] if hits]
 
 
-def read(page: str, access: Access, root: Path = WIKI_DIR) -> dict[str, Any]:
+def read(page: str, access: Access, root: Path | None = None) -> dict[str, Any]:
     """One page in full, with the pages it links - to follow, or a refusal."""
+    root = root or WIKI_DIR
     all_pages = pages(root)
     pid = _resolve(page, all_pages)
     if pid is None:
@@ -333,9 +373,10 @@ def read(page: str, access: Access, root: Path = WIKI_DIR) -> dict[str, Any]:
             **({"truncated": True} if len(found.body) > READ_CHARS else {}), "links": links}
 
 
-def brief_index(access: Access, root: Path = WIKI_DIR) -> str:
+def brief_index(access: Access, root: Path | None = None) -> str:
     """The pages the model may read, one line each - home domain first, then the
     other domains, then cognitive and experiment pages."""
+    root = root or WIKI_DIR
     readable = [p for p in pages(root).values()
                 if access.refusal(p) is None and p.kind != "cognitive"]
     order = {"domain": 0, "subdomain": 1, "page": 2, "cases_summary": 3, "case": 4, "experiment": 5}

@@ -164,8 +164,9 @@ export function PlainField({ field, value, onChange, checks, dirty, folder = '' 
   return (
     <div className={s.field}>
       <FieldLabel field={field} dirty={dirty} />
-      {field.kind === 'longtext'
-        ? <textarea rows={3} value={value} onChange={(e) => onChange(e.target.value)} />
+      {field.kind === 'longtext' || field.kind === 'yaml'
+        ? <textarea rows={field.kind === 'yaml' ? 6 : 3} className={field.kind === 'yaml' ? s.mono : ''}
+                    value={value} onChange={(e) => onChange(e.target.value)} />
         : (
           <div className={s.inputRow}>
             <input className={path ? s.mono : ''} value={path ? relTo(folder, value) : value}
@@ -190,16 +191,26 @@ export function normalise(field: SetupField, value: unknown): unknown {
       return (Array.isArray(value) ? value : String(value ?? '').split(/[\s,;]+/))
         .filter((v) => String(v).trim() !== '').map(Number)
     case 'files':
+    case 'checks':
       return Array.isArray(value) ? value : []
+    case 'texts':
+      return (Array.isArray(value) ? value : String(value ?? '').split(/[\s,;]+/))
+        .map((v) => String(v).trim()).filter(Boolean)
     default:
       return String(value ?? '')
   }
 }
 
-/** Numbers, switches, choices and lists of numbers - the evaluation settings. */
-export function TypedField({ field, value, onChange, dirty }: {
+/** Numbers, switches, choices, lists, text and YAML mappings - the evaluation settings. */
+export function TypedField({ field, value, onChange, dirty, task }: {
   field: SetupField; value: unknown; onChange: (v: unknown) => void; dirty: boolean
+  task?: string                  // the model's task: metric choices are those for it
 }) {
+  const info = field.option_info ?? {}
+  const offered = (field.options ?? []).filter((o) => !task || !info[o]?.tasks || info[o].tasks!.includes(task))
+  const labelOf = (o: string) => info[o]?.label ?? o
+  const tipOf = (o: string) => info[o] ? [info[o].help, info[o].higher_is_better ? 'higher is better' : 'lower is better',
+    info[o].source !== 'built-in' ? `from ${info[o].source}` : ''].filter(Boolean).join(' · ') : undefined
   let control: React.ReactNode
   if (field.kind === 'bool') {
     const on = normalise(field, value) as boolean
@@ -212,12 +223,37 @@ export function TypedField({ field, value, onChange, dirty }: {
   } else if (field.kind === 'select') {
     control = (
       <div className={s.segment} role="radiogroup">
-        {(field.options ?? []).map((o) => (
-          <button key={o} type="button" role="radio" aria-checked={value === o}
-                  className={value === o ? s.segOn : ''} onClick={() => onChange(o)}>{o}</button>
+        {offered.map((o) => (
+          <button key={o} type="button" role="radio" aria-checked={value === o} title={tipOf(o)}
+                  className={value === o ? s.segOn : ''} onClick={() => onChange(o)}>{labelOf(o)}</button>
         ))}
       </div>
     )
+  } else if (field.kind === 'checks') {
+    const on = normalise(field, value) as string[]
+    control = (
+      <div className={s.checkChips}>
+        {(field.fixed ?? []).map((f) => (
+          <span key={f} className={`${s.checkChip} ${s.checkChipFixed}`} title="Always measured">✓ {f}</span>
+        ))}
+        {offered.map((o) => (
+          <label key={o} className={`${s.checkChip} ${on.includes(o) ? s.checkChipOn : ''}`} title={tipOf(o)}>
+            <input type="checkbox" checked={on.includes(o)}
+                   onChange={() => onChange(on.includes(o) ? on.filter((x) => x !== o) : [...on, o])} />
+            {labelOf(o)}
+            {info[o]?.source && info[o].source !== 'built-in' && <span className={s.checkSource}>plugin</span>}
+          </label>
+        ))}
+        {!offered.length && <span className={s.fieldHelp}>none for this task beyond those - add a plugins file</span>}
+      </div>
+    )
+  } else if (field.kind === 'yaml') {
+    control = <textarea className={s.mono} rows={Math.min(14, Math.max(3, String(value ?? '').split('\n').length + 1))}
+                        value={String(value ?? '')} onChange={(e) => onChange(e.target.value)}
+                        placeholder="key: value" spellCheck={false} />
+  } else if (field.kind === 'text' || field.kind === 'texts') {
+    control = <input className={s.mono} value={Array.isArray(value) ? value.join(', ') : String(value ?? '')}
+                     onChange={(e) => onChange(e.target.value)} />
   } else if (field.kind === 'numbers') {
     control = <input className={s.mono} value={Array.isArray(value) ? value.join(', ') : String(value ?? '')}
                      onChange={(e) => onChange(e.target.value)} />

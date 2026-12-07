@@ -1,4 +1,5 @@
-"""Stage 3 - XGBoost model builds (pinned to 1.7.6).
+"""Stage 3 - model builds, of the config's model family (validation.families):
+XGBoost (pinned to 1.7.6) unless the use case names another.
 
 The unit of work is a *variant*: a named feature list. Verifying new features is
 then just training several variants and comparing them:
@@ -27,31 +28,11 @@ from validation.config import Config
 from validation.data import Dataset
 from validation.logging_utils import get_logger, timed
 from validation.metrics import calc_adj_gini
-from validation.model import fit_booster
 from validation.parallel import parallel_map, resolve_n_jobs, threads_per_worker
 
 logger = get_logger(__name__)
 
-DEFAULT_PARAMS = {
-    "regression": {
-        "objective": "reg:squarederror",
-        "eval_metric": "rmse",
-        "eta": 0.05,
-        "max_depth": 5,
-        "subsample": 0.8,
-        "colsample_bytree": 0.8,
-        "min_child_weight": 10,
-    },
-    "binary": {
-        "objective": "binary:logistic",
-        "eval_metric": "auc",
-        "eta": 0.05,
-        "max_depth": 5,
-        "subsample": 0.8,
-        "colsample_bytree": 0.8,
-        "min_child_weight": 10,
-    },
-}
+# The parameters when the config gives none are the family's (validation.families).
 
 
 DEFAULT_SEARCH_SPACE: Dict[str, Any] = {
@@ -148,11 +129,17 @@ def _train_variant(
     nthread: int,
     model_dir: Optional[str],
     tuned: bool = False,
+    family: str = "xgboost",
+    plugin_paths: Optional[List[str]] = None,
+    columns: Optional[Dict[str, pd.DataFrame]] = None,
 ) -> ModelResult:
+    from validation.plugins import family_for
+
     result = ModelResult(name=spec.name, features=list(spec.features), note=spec.note)
     try:
+        fam = family_for(family, plugin_paths)
         cols = [column_index[f] for f in spec.features]
-        fitted = fit_booster(
+        fitted = fam.fit(
             {split: matrix[:, cols] for split, matrix in matrices.items()},
             targets,
             spec.features,
@@ -162,6 +149,7 @@ def _train_variant(
             weights=weights,
             nthread=nthread,
             verbose_eval=verbose_eval,
+            columns=columns,
         )
         booster = fitted.booster
         result.params = fitted.params
@@ -170,17 +158,27 @@ def _train_variant(
         result.best_score = fitted.best_score
         result.predictions = dict(fitted.predictions)
 
-        result.importance = _importance_frame(booster, spec.features)
+        result.importance = (_importance_frame(booster, spec.features) if fam.name == "xgboost"
+                             else _gain_frame(fam.importance(booster, spec.features), spec.features))
 
         if model_dir:
-            path = Path(model_dir) / f"{spec.name}.json"
-            path.parent.mkdir(parents=True, exist_ok=True)
-            booster.save_model(str(path))
-            result.model_path = str(path)
+            Path(model_dir).mkdir(parents=True, exist_ok=True)
+            result.model_path = str(fam.save(booster, Path(model_dir) / spec.name))
     except Exception as exc:  # a single bad variant should not sink the run
         result.error = f"{type(exc).__name__}: {exc}"
         logger.exception("variant %s failed", spec.name)
     return result
+
+
+def _gain_frame(gain: Optional[Dict[str, float]], features: List[str]) -> pd.DataFrame:
+    """A family's gain per feature in the importance frame's shape; empty when it has none."""
+    if not gain:
+        return pd.DataFrame()
+    frame = pd.DataFrame({"feature": features,
+                          "imp_total_gain": [float(gain.get(f, 0.0)) for f in features]})
+    total = frame["imp_total_gain"].sum()
+    frame["imp_total_gain_pct"] = frame["imp_total_gain"] / total if total > 0 else np.nan
+    return frame.sort_values("imp_total_gain", ascending=False, ignore_index=True)
 
 
 def _importance_frame(booster, features: List[str]) -> pd.DataFrame:
@@ -236,37 +234,35 @@ def _score_trial(
     num_boost_round: int,
     early_stopping_rounds: Optional[int],
     nthread: int,
+    family: str = "xgboost",
+    plugin_paths: Optional[List[str]] = None,
+    columns: Optional[Dict[str, pd.DataFrame]] = None,
+    metric: str = "adj_gini",
 ) -> Dict[str, Any]:
     """Train one candidate configuration and score it on the valid split.
 
-    Scored with the same adjusted Gini the pipeline reports, so tuning optimises
-    the quantity the verdict is later read from. Only train and valid are touched
+    Scored with the metric the config names (model.tuning.metric, adj_gini by
+    default - the one the verdict is read from). Only train and valid are touched
     - test never enters tuning.
     """
-    import xgboost as xgb
+    from validation.plugins import METRICS, family_for
 
     spec, trial_params = task
     out: Dict[str, Any] = {"variant": spec.name, "params": trial_params,
                            "score": float("nan"), "best_iteration": None, "error": None}
     try:
+        fam = family_for(family, plugin_paths)
         cols = [column_index[f] for f in spec.features]
-        run_params = {**base_params, **trial_params, "nthread": nthread}
-        dtrain = xgb.DMatrix(np.asarray(matrices["train"][:, cols], dtype=np.float32),
-                             label=targets["train"], weight=weights.get("train"),
-                             missing=np.nan, nthread=nthread)
-        dvalid = xgb.DMatrix(np.asarray(matrices["valid"][:, cols], dtype=np.float32),
-                             label=targets["valid"], weight=weights.get("valid"),
-                             missing=np.nan, nthread=nthread)
-        booster = xgb.train(run_params, dtrain, num_boost_round=num_boost_round,
-                            evals=[(dvalid, "valid")],
-                            early_stopping_rounds=early_stopping_rounds,
-                            verbose_eval=False)
-        best = getattr(booster, "best_iteration", None)
-        kwargs = {"iteration_range": (0, best + 1)} if best is not None else {}
-        preds = booster.predict(dvalid, **kwargs)
-        frame = pd.DataFrame({"actual": targets["valid"], "pred": preds})
-        out["score"] = float(calc_adj_gini(frame, "actual", "pred"))
-        out["best_iteration"] = int(best) if best is not None else None
+        fitted = fam.fit({s: matrices[s][:, cols] for s in ("train", "valid")},
+                         {s: targets[s] for s in ("train", "valid")}, spec.features,
+                         {**base_params, **trial_params}, num_boost_round=num_boost_round,
+                         early_stopping_rounds=early_stopping_rounds,
+                         weights={s: weights.get(s) for s in ("train", "valid")}, nthread=nthread,
+                         columns={s: columns[s] for s in ("train", "valid")} if columns else None)
+        frame = pd.DataFrame({"actual": targets["valid"], "pred": fitted.predictions["valid"]})
+        out["score"] = float((METRICS[metric].fn if metric in METRICS else calc_adj_gini)(
+            frame, "actual", "pred"))
+        out["best_iteration"] = fitted.best_iteration
     except Exception as exc:
         out["error"] = f"{type(exc).__name__}: {exc}"
         logger.warning("tuning trial failed for %s: %s", spec.name, out["error"])
@@ -281,6 +277,7 @@ def run_tuning(
     weights: Dict[str, Optional[np.ndarray]],
     column_index: Dict[str, int],
     base_params: Dict[str, Any],
+    columns: Optional[Dict[str, pd.DataFrame]] = None,
 ) -> tuple[Dict[str, Dict[str, Any]], pd.DataFrame]:
     """Return the winning params per variant, plus the full trial log."""
     tuning = cfg.model.tuning
@@ -314,6 +311,8 @@ def run_tuning(
             matrices=matrices, targets=targets, weights=weights, column_index=column_index,
             base_params=base_params, num_boost_round=cfg.model.num_boost_round,
             early_stopping_rounds=cfg.model.early_stopping_rounds, nthread=nthread,
+            family=cfg.model.family, plugin_paths=list(cfg.plugins), columns=columns,
+            metric=tuning.metric,
         )
 
     log = pd.DataFrame([{**t, "params": json.dumps(t["params"], sort_keys=True)} for t in trials])
@@ -359,9 +358,15 @@ def run_modeling(
         for s in splits
     }
 
-    params = dict(DEFAULT_PARAMS[cfg.model.task])
-    params.update(cfg.model.params or {})
-    params.setdefault("seed", cfg.run.seed)
+    from validation.plugins import family_for
+
+    from validation.plugins import model_params
+
+    fam = family_for(cfg)
+    params = model_params(cfg)                 # the screen fits with the same (agent.workspace)
+    # What the family needs beside the features, split by split (ugboost's treatment).
+    columns = ({s: dataset.split(s)[[cfg.data.treatment]].reset_index(drop=True) for s in splits}
+               if cfg.data.treatment else None)
 
     # A base kept from an earlier run with the same data and settings is reused.
     from validation.stages import base_cache
@@ -388,14 +393,15 @@ def run_modeling(
         logger.info("tuning: base's kept parameters go to every variant, as before")
     elif tuning.enabled and to_train:
         params_by_variant, tuning_log = run_tuning(
-            to_train, cfg, matrices, targets, weights, column_index, params)
+            to_train, cfg, matrices, targets, weights, column_index, params, columns)
     else:
         params_by_variant = {spec.name: dict(params) for spec in to_train}
 
     nthread = cfg.model.threads_per_model or threads_per_worker(cfg.run.n_jobs, max(len(to_train), 1))
     logger.info(
-        "training %d variant(s) on %d worker(s), %d xgboost thread(s) each",
+        "training %d variant(s) on %d worker(s), %d %s thread(s) each",
         len(to_train), min(resolve_n_jobs(cfg.run.n_jobs), max(len(to_train), 1)), nthread,
+        fam.name,
     )
 
     with timed(logger, "model training"):
@@ -407,7 +413,8 @@ def run_modeling(
             early_stopping_rounds=cfg.model.early_stopping_rounds,
             verbose_eval=cfg.model.verbose_eval, nthread=nthread,
             model_dir=str(model_dir) if (model_dir and cfg.model.save_models) else None,
-            tuned=cfg.model.tuning.enabled,
+            tuned=cfg.model.tuning.enabled, family=cfg.model.family,
+            plugin_paths=list(cfg.plugins), columns=columns,
         ) if to_train else []
 
     by_name = {r.name: r for r in trained}

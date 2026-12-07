@@ -105,3 +105,29 @@
 .dialogActions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
 .dialogActions button { padding: 8px 14px; }
 .dialogActions .start { flex: none; }
+
+.cases { border: 1px solid var(--j-line, #e2e8f0); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.casesHead { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: var(--j-fs-sm); font-weight: 600; color: var(--j-ink-2, #334155); }
+.caseCount { font-weight: 400; font-size: var(--j-fs-meta); color: var(--j-ink-4); }
+.caseInput { width: 100%; box-sizing: border-box; border: 1px solid var(--j-border-strong); border-radius: var(--j-radius-ctl); padding: 6px 9px; font: inherit; font-family: var(--j-mono, ui-monospace, monospace); font-size: var(--j-fs-sm); resize: vertical; background: var(--j-surface); color: var(--j-ink); }
+.caseMark { font-size: var(--j-fs-sm); width: 14px; flex: none; }
+.caseOn .caseMark { color: var(--j-accent-deep); }
+.caseMiss { border-color: var(--j-border); }
+.caseMiss .caseMark { color: var(--j-danger); }
+.caseArea { margin-left: 8px; font-size: var(--j-fs-meta); color: var(--j-ink-4); background: var(--j-chip); border-radius: var(--j-radius-pill); padding: 0 6px; }
+.caseNear { margin-left: 6px; border: 1px solid var(--j-accent-line); background: var(--j-surface); color: var(--j-accent-deep); border-radius: var(--j-radius-pill); padding: 0 7px; font-family: var(--j-mono, ui-monospace, monospace); font-size: var(--j-fs-meta); cursor: pointer; }
+.caseWarn { color: var(--j-warn-ink); background: var(--j-warn-bg); padding: 6px 10px; border-radius: 8px; font-size: var(--j-fs-sm); }
+.caseList { display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow-y: auto; }
+.case { display: flex; gap: 8px; align-items: flex-start; padding: 6px 8px; border-radius: 8px; border: 1px solid transparent; }
+.caseOn { border-color: var(--j-accent-line); background: var(--j-accent-soft); }
+.caseText { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.caseTitle { font-size: var(--j-fs-sm); color: var(--j-ink-2, #334155); }
+.casePatterns { font-size: var(--j-fs-meta); color: var(--j-ink-4); }
+.metrics { display: flex; flex-direction: column; gap: 6px; }
+.metricChips { display: flex; flex-wrap: wrap; gap: 6px; }
+.metricChip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border: 1px solid var(--j-border-strong); border-radius: var(--j-radius-pill); font-size: var(--j-fs-sm); cursor: pointer; }
+.metricOn { border-color: var(--j-accent-line); background: var(--j-accent-soft); }
+.metricWay { color: var(--j-ink-4); font-size: var(--j-fs-meta); }
+.metricGate { display: flex; align-items: center; gap: 8px; font-size: var(--j-fs-sm); color: var(--j-ink-3); }
+.metricGate span { white-space: nowrap; min-width: 190px; }
+.metricGate input { width: 110px; }

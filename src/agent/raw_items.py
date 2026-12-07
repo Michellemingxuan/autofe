@@ -71,10 +71,10 @@ def describe(item: Item) -> str:
 
 def handled(item: Item, edits: list[dict[str, Any]]) -> bool:
     """Whether the keeper's edits touch the item: a page in one of its tagged areas
-    - for a case, its case page wherever it went. An edit made for another item
-    does not count for this one."""
+    - for a case, its own case page, created or updated, wherever it went. An edit
+    made for another item does not count for this one."""
     pages = {e["page"] for e in edits if "," not in e["page"] and e.get("item") in (None, item.n)}
-    if item.kind == "case" and item.case_id and any(p.rsplit("/", 1)[-1].lower() == item.case_id.lower()
-                                                     for p in pages):
-        return True
+    if item.kind == "case" and item.case_id:
+        return any(p.split("/")[-2:-1] == ["cases"] and p.rsplit("/", 1)[-1].lower() == item.case_id.lower()
+                   for p in pages)
     return any(p.startswith(f"domains/{t}/") for p in pages for t in item.tags if t not in item.problems())

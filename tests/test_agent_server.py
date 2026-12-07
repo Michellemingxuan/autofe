@@ -178,8 +178,8 @@ def test_setup_validates_before_it_saves(env):
     client, root, _ = env
     view = client.get("/api/setup").get_json()
     assert [b["key"] for b in view["blocks"]] == ["task", "model_folder", "model", "shots", "context", "folder",
-                                                 "additional", "scope", "evaluation", "cases_folder",
-                                                 "target_cases"]
+                                                 "additional", "scope", "evaluation", "warehouse",
+                                                 "cases_folder", "target_cases", "preliminary"]
     # The cases' datasets follow the additional data: one each, by default its own
     # file name in the cases' folder.
     histories = {f["label"]: f for b in view["blocks"] for f in b["fields"] if f.get("section") == "Histories"}
@@ -497,16 +497,29 @@ def test_shot_categories_from_a_table_or_ids_with_their_statistics(env):
 
 def test_evaluation_settings_are_typed_and_checked(env):
     client, _, _ = env
+    view = {f["key"]: f for b in client.get("/api/setup").get_json()["blocks"] for f in b["fields"]}
+    # The choices are what is registered: families, and the metrics to tune on.
+    assert {"xgboost", "ugboost"} <= set(view["model.family"]["options"])
+    assert "adj_gini" in view["model.tuning.metric"]["options"]
+    assert view["model.params"]["kind"] == "yaml" and "max_depth:" in view["model.params"]["value"]
     ok = client.post("/api/setup", json={"values": {
-        "model.params.max_depth": "4", "analysis.capture_rate_percents": "0.2, 0.05",
-        "analysis.shap.enabled": False, "run.gates": "enforce"}})
+        "model.params": "eta: 0.1\nmax_depth: 4\n", "analysis.capture_rate_percents": "0.2, 0.05",
+        "analysis.shap.enabled": False, "run.gates": "enforce", "model.task": "binary",
+        "discovery.additional_data.target_cases.compare": "bureau_score, util_score",
+        "discovery.additional_data.target_cases.event_column": "",
+        "agent.warehouse.splits": "train: p.d.train\ntest: p.d.oot", "agent.warehouse.max_gb": ""}})
     assert ok.status_code == 200, ok.get_json()
     fields = {f["key"]: f["value"] for b in ok.get_json()["blocks"] for f in b["fields"]}
-    assert fields["model.params.max_depth"] == 4
+    assert fields["model.params"] == "eta: 0.1\nmax_depth: 4"       # the whole mapping, as YAML
     assert fields["analysis.capture_rate_percents"] == [0.2, 0.05]
     assert fields["run.gates"] == "enforce"
+    assert fields["discovery.additional_data.target_cases.compare"] == ["bureau_score", "util_score"]
+    assert fields["agent.warehouse.splits"] == "train: p.d.train\ntest: p.d.oot"
     assert client.post("/api/setup", json={"values": {"run.gates": "sometimes"}}).status_code == 400
-    assert client.post("/api/setup", json={"values": {"model.params.eta": ""}}).status_code == 400
+    assert client.post("/api/setup", json={"values": {"model.family": "lightgbm"}}).status_code == 400
+    assert client.post("/api/setup", json={"values": {"model.params": "- not a mapping"}}).status_code == 400
+    assert client.post("/api/setup", json={"values": {"analysis.metrics": ["nope"]}}).status_code == 400
+    assert client.post("/api/setup", json={"values": {"model.num_boost_round": ""}}).status_code == 400
     assert client.post("/api/setup/reset").status_code == 200
 
 
@@ -640,6 +653,13 @@ def test_an_evaluation_can_be_stopped(env):
     assert {e["eval_id"]: e["status"] for e in client.get("/api/evaluations").get_json()}[ev] == "stopped"
     assert client.post(f"/api/evaluations/{ev}/cancel").status_code == 409
     assert client.delete(f"/api/evaluations/{ev}").status_code == 200
+
+
+def test_a_run_from_cases_names_cases_the_wiki_has(env):
+    client, _, _ = env
+    assert client.get("/api/cases").status_code == 200
+    refused = client.post("/api/runs", json={"direction": "", "params": {"K": 1, "cases": ["NO-SUCH"]}})
+    assert refused.status_code == 400 and "no case page for NO-SUCH" in refused.get_json()["error"]
 
 
 def test_an_empty_direction_starts_an_open_exploration(env):

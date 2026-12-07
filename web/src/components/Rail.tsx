@@ -26,18 +26,21 @@ const STEPS: { page: Page; name: string;
     hint: (w) => w ? `${w.sources.filter((x) => x.state === 'linked').length}/${w.sources.length} sources linked` : '' },
   { page: 'discover', name: 'Discover',
     hint: (_, r) => `${r.length} direction${r.length === 1 ? '' : 's'} · ${r.reduce((n, x) => n + x.verified, 0)} verified` },
-  { page: 'evaluate', name: 'Evaluate',
+  { page: 'evaluate', name: 'Pools',
+    hint: (_, r) => `${r.reduce((n, x) => n + x.verified, 0)} features · ${r.reduce((n, x) => n + (x.requests ?? 0), 0)} requests` },
+  { page: 'preliminary', name: 'Evaluate',
     hint: (_, __, e) => `${e.length} evaluation${e.length === 1 ? '' : 's'}` },
 ]
 
-// The pages under step 3.
-const EVALUATE: Page[] = ['evaluate', 'requests', 'results', 'inference']
+// The pages under step 3 - what the directions made - and under step 4.
+const POOLS: Page[] = ['evaluate', 'requests']
+const EVALUATE: Page[] = ['preliminary', 'results', 'inference']
 
 const when = (ts: number) => new Date(ts * 1000).toLocaleString([], {
   month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
 })
 
-/** The dark rail: the three steps, and what each has made so far. */
+/** The dark rail: the four steps, and what each has made so far. */
 export function Rail({ route, workspace, runs, queue, onUnqueue, evaluations, onBoard, onLogo }: Props) {
   return (
     <aside className={s.rail}>
@@ -55,7 +58,8 @@ export function Rail({ route, workspace, runs, queue, onUnqueue, evaluations, on
         {STEPS.map((step, i) => (
           <button key={step.page}
                   className={`${s.step} ${route.page === step.page
-                    || (step.page === 'evaluate' && EVALUATE.includes(route.page)) ? s.stepOn : ''}`}
+                    || (step.page === 'evaluate' && POOLS.includes(route.page))
+                    || (step.page === 'preliminary' && EVALUATE.includes(route.page)) ? s.stepOn : ''}`}
                   onClick={() => navigate(step.page)}>
             <span className={s.stepNum}>{i + 1}</span>
             <span className={s.stepText}>
@@ -113,13 +117,23 @@ export function Rail({ route, workspace, runs, queue, onUnqueue, evaluations, on
         </>
       )}
 
+      {POOLS.includes(route.page) && (
+        <div className={s.subnav}>
+          <button className={`${s.subItem} ${route.page === 'evaluate' ? s.subOn : ''}`}
+                  onClick={() => navigate('evaluate')}
+                  title="Every verified feature - pick some into an evaluation set and evaluate it">Feature pool</button>
+          <button className={`${s.subItem} ${route.page === 'requests' ? s.subOn : ''}`}
+                  onClick={() => navigate('requests')}
+                  title="Every data request a direction kept">Request pool</button>
+        </div>
+      )}
+
       {EVALUATE.includes(route.page) && (
         <>
           <div className={s.subnav}>
-            <button className={`${s.subItem} ${route.page === 'evaluate' ? s.subOn : ''}`}
-                    onClick={() => navigate('evaluate')}>Feature set</button>
-            <button className={`${s.subItem} ${route.page === 'requests' ? s.subOn : ''}`}
-                    onClick={() => navigate('requests')}>Request set</button>
+            <button className={`${s.subItem} ${route.page === 'preliminary' ? s.subOn : ''}`}
+                    onClick={() => navigate('preliminary')}
+                    title="Pool features on the target cases against non-cases - before any evaluation: group statistics, and curves before the event">Preliminary results</button>
             <button className={`${s.subItem} ${route.page === 'results' ? s.subOn : ''}`}
                     onClick={() => navigate('results')}>Metrics results</button>
             <button className={`${s.subItem} ${route.page === 'inference' ? s.subOn : ''}`}

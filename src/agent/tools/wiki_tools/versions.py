@@ -72,13 +72,19 @@ def wiki_revert(keeper: Keeper, rev: str) -> dict[str, Any]:
 
 def finish(keeper: Keeper, message: str, skipped: str = "") -> dict[str, Any]:
     """The commit message - once every tagged item of the raw file has an edit in its
-    tagged area, or a reason in `skipped` ("2: already kp-0012; 4: ...")."""
+    tagged area, or a reason in `skipped` ("2: already kp-0012; 4: ..."), and every
+    case has its case page created or updated (a case cannot be skipped)."""
     from agent.raw_items import handled
 
     reasons = {int(m.group(1)): m.group(2).strip()
                for m in re.finditer(r"(\d+)\s*:\s*([^;]+)", skipped or "")}
+    cases = [i for i in keeper.items if i.kind == "case" and i.case_id and not handled(i, keeper.edits)]
+    if cases:
+        return {"ok": False, "error": "cases without their page yet: " + "; ".join(
+            f"item {i.n} ({i.case_id})" for i in cases)
+            + " - create the case page where none exists, otherwise update the one there is"}
     open_ = [i for i in keeper.items if i.tags and not i.problems() and i.n not in reasons
-             and not handled(i, keeper.edits)]
+             and i.kind != "case" and not handled(i, keeper.edits)]
     if open_:
         return {"ok": False, "error": "items not folded in yet: " + "; ".join(
             f"item {i.n} ({i.kind} tagged {', '.join(i.tags)})" for i in open_)

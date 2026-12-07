@@ -7,6 +7,9 @@ Direction: {direction}
 ## explore
 No direction was given: this run is an open exploration of the task. Each round has a theme. Your first call is draw_theme - ideas given before it are sent back. A theme may be a pattern a reviewed case showed: then read that case first (wiki_read) - its findings say how the pattern looked in one customer. Then look at the data the theme needs, and let the round's ideas follow it. The next round draws a new theme - a walk across the task, not one idea circled.
 
+## cases
+This run is drawn from reviewed cases the analyst chose: {cases}, of {area}. Each round's theme is one of their patterns. Your first call is draw_theme - ideas given before it are sent back. Then read the case the pattern comes from (wiki_read): its findings say how the pattern looked in that customer. The area's other cases are held out of this run - be inspired by these cases, and look in the data for what the pattern needs. Let the round's ideas follow it; the next round draws another of their patterns.{note}
+
 ## linkage
 Write and propose the linkage for the source '{source}'.
 

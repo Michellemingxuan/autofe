@@ -3,7 +3,7 @@ import { api, usePolled } from '../api'
 import type { PathCheck, SetupBlock, SetupField, TargetCases, Workspace } from '../types'
 import { ConfirmButton } from './ConfirmButton'
 import {
-  DefaultHint, FieldLabel, FilesList, PathOrUpload, PlainField, Tick, TypedField, inFolder, normalise,
+  DefaultHint, FieldLabel, FilesList, Help, PathOrUpload, PlainField, Tick, TypedField, inFolder, normalise,
   relTo, usePathCheck,
 } from './SetupFields'
 import { ShotsBody } from './SetupShots'
@@ -16,13 +16,13 @@ type Readiness = 'ready' | 'attention' | 'edited'
 // The order the agent meets things: the task, the model materials, extra data
 // and where more may come from - then how features are judged.
 const ORDER: SetupBlock['key'][] = ['task', 'model_folder', 'model', 'shots', 'context', 'folder', 'additional',
-                                     'scope', 'evaluation', 'cases_folder', 'target_cases']
+                                     'scope', 'evaluation', 'warehouse', 'cases_folder', 'target_cases']
 // The sections, each a heading over its blocks - lettered when there are several.
 const SECTIONS: { title: string; keys: SetupBlock['key'][] }[] = [
   { title: 'Overview', keys: ['task'] },
   { title: 'Model materials', keys: ['model_folder', 'model', 'shots', 'context'] },
   { title: 'Additional materials', keys: ['folder', 'additional', 'scope'] },
-  { title: 'Evaluation', keys: ['evaluation'] },
+  { title: 'Evaluation', keys: ['evaluation', 'warehouse'] },
   { title: 'Inference', keys: ['cases_folder', 'target_cases'] },
 ]
 const sectionOf = (key: SetupBlock['key']) => SECTIONS.find((g) => g.keys.includes(key))
@@ -143,16 +143,15 @@ export function SetupPage({ workspace, onChange }: { workspace: Workspace | null
                 {b.key === 'model' && <ModelFields block={b} values={values} set={set} checks={checks} folder={modelFolder} />}
                 {b.key === 'task' && <Fields block={b} values={values} set={set} checks={checks} />}
                 {b.key === 'context' && (
-                  <>
-                    <Fields block={b} values={values} set={set} checks={checks} folder={modelFolder} />
-                    <ThemePoolPart />
-                  </>
+                  <Fields block={b} values={values} set={set} checks={checks} folder={modelFolder} />
                 )}
                 {b.key === 'shots' && (
                   <ShotsBody block={b} values={values} set={set} checks={checks}
                              workspace={workspace} onApplied={applied} folder={modelFolder} />
                 )}
-                {b.key === 'evaluation' && <EvaluationFields block={b} values={values} set={set} />}
+                {(b.key === 'evaluation' || b.key === 'warehouse') && (
+                  <EvaluationFields block={b} values={values} set={set} checks={checks} />
+                )}
                 {b.key === 'folder' && <Fields block={b} values={values} set={set} checks={checks} />}
                 {b.key === 'additional' && (
                   <>
@@ -277,10 +276,10 @@ function Block({ block, values, state, onApplied, children }: {
       <header className={s.blockHead}>
         <div className={s.blockTitleRow}>
           <h2 className={s.blockTitle}>{titleOf(block)}</h2>
+          {block.help && <Help text={block.help} />}
           <span className={`${s.state} ${s['state_' + state]}`}>{READINESS_LABEL[state]}</span>
           {changed > 0 && <span className={s.changedNote}>{changed} setting{changed > 1 ? 's' : ''} differ from the config file</span>}
         </div>
-        {block.help && <p className={s.blockHelp}>{block.help}</p>}
       </header>
       <div className={s.blockBody}>{children}</div>
       {block.fields.length > 0 && (
@@ -448,48 +447,6 @@ function Glance({ block, workspace: w, values, checks, cases }: {
 
 // -------------------------------------------------------------------- fields
 
-/** The themes an open exploration draws from - made from the task description. */
-function ThemePoolPart() {
-  const [pool, refresh] = usePolled(api.themes, [], 3000)
-  const [error, setError] = useState<string | null>(null)
-  if (!pool) return null
-  const make = async () => {
-    setError(null)
-    try { await api.makeThemes() } catch (e: any) { setError(e.message) }
-    refresh()
-  }
-  return (
-    <section className={s.part}>
-      <h3 className={s.partTitle}>Themes for open explorations</h3>
-      <p className={s.empty}>
-        A direction left empty explores: each round the agent draws one of these themes, the least
-        explored first, a case's pattern before a made theme. The patterns come from the reviewed
-        cases in the wiki (each case's Patterns); the rest are made from the task description,
-        context, columns, sources and scopes - again whenever those change.
-      </p>
-      {!pool.ready && <p className={s.empty}>Describe the task in the Overview first.</p>}
-      {pool.generating && <p className={s.empty}>Making the themes…</p>}
-      {pool.stale && !pool.generating && <p className={s.empty}>Made for an earlier task description.</p>}
-      {(pool.error || error) && <p className={s.error}>{pool.error || error}</p>}
-      {pool.themes.length > 0 && (
-        <div className={s.themeChips}>
-          {pool.themes.map((t) => (
-            <span key={t.theme} className={`${s.themeChip} ${t.runs ? s.themeUsed : ''} ${t.case ? s.themeCase : ''}`}
-                  title={(t.case ? `${t.pattern}\nfrom the case ${t.case.split('/').pop()}\n` : '')
-                         + (t.runs ? `explored by ${t.runs} run${t.runs === 1 ? '' : 's'}` : 'not explored yet')}>
-              {t.case && <b>case</b>}{t.theme}{t.runs > 0 && <i>{t.runs}</i>}
-            </span>
-          ))}
-        </div>
-      )}
-      {pool.ready && (
-        <div><button className={s.secondary} disabled={pool.generating} onClick={make}>
-          {pool.themes.length ? 'Make the themes again' : 'Make the themes'}</button></div>
-      )}
-    </section>
-  )
-}
-
 /** The Target cases block: the cases' settings, then the cases' own data for each
  *  additional dataset - the same datasets, in the same order, as the Additional
  *  datasets block; each by default under its own file name in the cases' folder. */
@@ -515,9 +472,8 @@ function TargetCasesFields({ block, values, set, checks, cases, folder, workspac
         </div>
       )}
       <section className={s.part}>
-        <h3 className={s.partTitle}>The cases' additional datasets</h3>
-        <p className={s.empty}>One per additional dataset, in its format - by default its own file name in the
-          folder above. A dataset the verified features read must be there.</p>
+        <h3 className={s.partTitle}>The cases' additional datasets
+          <Help text="One per additional dataset, in its format - by default its own file name in the folder above. A dataset the verified features read must be there." /></h3>
         <div className={s.histories}>
           {histories.map((f) => {
             const st = cases?.sources[f.label]
@@ -621,8 +577,8 @@ function Fields({ block, values, set, checks, folder }: {
 }
 
 /** The evaluation settings, grouped as the backend groups them. */
-function EvaluationFields({ block, values, set }: {
-  block: SetupBlock; values: Values; set: (k: string, v: unknown) => void
+function EvaluationFields({ block, values, set, checks }: {
+  block: SetupBlock; values: Values; set: (k: string, v: unknown) => void; checks: PathCheck
 }) {
   const groups = [...new Set(block.fields.map((f) => f.section ?? 'Settings'))]
   return (
@@ -631,9 +587,16 @@ function EvaluationFields({ block, values, set }: {
         <section key={g} className={s.part}>
           <h3 className={s.partTitle}>{g}</h3>
           <div className={s.evalGrid}>
-            {block.fields.filter((f) => (f.section ?? 'Settings') === g).map((f) => (
-              <TypedField key={f.key} field={f} value={values[f.key]}
-                          onChange={(v) => set(f.key, v)} dirty={isDirty(f, values[f.key])} />
+            {block.fields.filter((f) => (f.section ?? 'Settings') === g).map((f) => f.kind === 'files' ? (
+              <div key={f.key} className={s.evalWide}>
+                <FilesList field={f} value={(values[f.key] as string[]) ?? []} onChange={(v) => set(f.key, v)}
+                           checks={checks} dirty={isDirty(f, values[f.key])} />
+              </div>
+            ) : (
+              <div key={f.key} className={['yaml', 'checks'].includes(f.kind) ? s.evalWide : undefined}>
+                <TypedField field={f} value={values[f.key]} task={asText(values['model.task'])}
+                            onChange={(v) => set(f.key, v)} dirty={isDirty(f, values[f.key])} />
+              </div>
             ))}
           </div>
         </section>

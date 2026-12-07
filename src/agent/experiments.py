@@ -31,6 +31,7 @@ from pydantic import BaseModel, Field
 
 from agent.events import read_events
 from agent.points import Point, next_id, parse, render, replace, similar
+from agent import wiki as _wiki
 from agent.wiki import WIKI_DIR, WRITE_LOCK, ensure_wiki, frontmatter, git, index, sections
 
 __all__ = ["Reflection", "page_id", "after_run", "after_evaluation"]
@@ -315,9 +316,10 @@ Reflect = Callable[[str], Reflection]
 
 
 def after_run(ws: Any, folder: Path, reflect: Reflect | None = None,
-              root: Path = WIKI_DIR) -> dict[str, Any] | None:
+              root: Path | None = None) -> dict[str, Any] | None:
     """Write the page of a discovery run that ended - None for a run with nothing
     screened (it errored before it started, or was stopped at once)."""
+    root = root or _wiki.WIKI_DIR
     folder, root = Path(folder), Path(root)
     if not (folder / "ledger.json").exists():
         return None
@@ -337,9 +339,10 @@ def after_run(ws: Any, folder: Path, reflect: Reflect | None = None,
 
 
 def after_evaluation(ws: Any, eval_id: str, reflect: Reflect | None = None,
-                     root: Path = WIKI_DIR) -> list[dict[str, Any]]:
+                     root: Path | None = None) -> list[dict[str, Any]]:
     """Revise the page of each run whose features an evaluation measured: its
     results go in, and the reflection is revised in their light."""
+    root = root or _wiki.WIKI_DIR
     root = Path(root)
     events = read_events(Path(ws.cfg.agent.run_dir) / "evaluations" / eval_id / "events.jsonl")
     started = next((e for e in events if e["event"] == "eval_started"), None)

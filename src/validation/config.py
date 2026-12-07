@@ -14,6 +14,8 @@ from typing import Any, Dict, List, Optional
 
 import yaml
 
+PROJECT_ROOT = Path(__file__).resolve().parents[2]   # a relative plugins path is from here
+
 
 def _subset(cls, payload: Optional[Dict[str, Any]]):
     """Build a dataclass from a dict, ignoring unknown keys but reporting them."""
@@ -72,6 +74,9 @@ class DataConfig:
     format: str = "auto"           # auto | parquet | csv | pickle
     target: str = "y"
     weight_col: Optional[str] = None
+    # A column beside the features that a model family needs - ugboost's treatment
+    # (validation.families); never a feature.
+    treatment: Optional[str] = None
     id_cols: List[str] = field(default_factory=list)
     # How the id encodes its parts - the join keys and the as-of date - in words
     # a reader (the model agent, say) can act on.
@@ -179,6 +184,10 @@ class TuningConfig:
 @dataclass
 class ModelConfig:
     task: str = "regression"            # regression | binary
+    # The model family the screen and the evaluation both fit (validation.families):
+    # xgboost, ugboost, or one a use case registers in its plugins file. `params`
+    # are that family's own.
+    family: str = "xgboost"
     params: Dict[str, Any] = field(default_factory=dict)
     num_boost_round: int = 500
     early_stopping_rounds: Optional[int] = 50
@@ -226,6 +235,10 @@ class AnalysisConfig:
     #   calibrated model scores ~0.75 +/- 0.11. Still written to
     #   metrics_by_variant_split.csv; this only controls the comparison table.
     baseline_variant: str = "base"      # variant that gini gain is measured against
+    # The registered metrics (validation.plugins) computed beside Gini and capture -
+    # a use case's own included - each with its gain over base; None = all of them.
+    # The results page shows these first.
+    metrics: Optional[List[str]] = None
     shap: ShapConfig = field(default_factory=ShapConfig)
 
     def __post_init__(self):
@@ -324,6 +337,15 @@ class TargetCasesConfig:
     # The inference page's first flag rule: each model flags a row in its own top
     # share of test scores (the page can change it).
     flag_top: float = 0.05
+    # The Preliminary page (agent.preliminary): the cases are the positive group,
+    # up to ``negatives`` non-case customers of the screen sample the negative one
+    # (binary: all their rows target 0). A case's rows line up on the days before
+    # its event - ``event_column``, a date of the cases' rows (None: each case's last
+    # row) - and the features are compared with the scores the cases already carry
+    # (``compare``: cdss, tsr ...; the screen files' own, for the negatives).
+    event_column: Optional[str] = None
+    compare: List[str] = field(default_factory=list)
+    negatives: int = 2000
 
 
 @dataclass
@@ -535,6 +557,31 @@ class WikiConfig:
 
 
 @dataclass
+class WarehouseConfig:
+    """Evaluation on the full data in BigQuery (agent.warehouse): the screen stays
+    local on its sample; an evaluation has each feature written as BigQuery SQL over
+    the full tables - checked against its screened values first - exported to GCS,
+    downloaded, and trained on here. Private environment only."""
+    enabled: bool = False
+    backend: str = "bigquery"          # bigquery | a stand-in registered for tests
+    billing_project: str = ""          # the project BigQuery bills
+    dataset: str = ""                  # where feature tables are made: <project>.<dataset>
+    # The model splits' tables - train, valid (out of sample), test (out of time) -
+    # and the additional sources' tables, by the names the feature code uses.
+    splits: Dict[str, str] = field(default_factory=dict)
+    sources: Dict[str, str] = field(default_factory=dict)
+    id_column: Optional[str] = None    # the id in the split tables; None: data.id_cols[0]
+    bucket: str = ""                   # gs://<bucket>/<prefix> the exports go to
+    # The folder holding bq_to_gcs.py and the gcs_data_manager package (the analyst's
+    # tools), if they are not importable already.
+    tools_path: Optional[str] = None
+    max_attempts: int = 4              # SQL drafts per feature before it is given up
+    check_rows: int = 2000             # screen ids the SQL is checked on, against its screened values
+    tolerance: float = 1e-6            # |sql - screened| allowed (relative to the scale)
+    max_gb: Optional[float] = None     # refuse a query that would scan more (dry run first)
+
+
+@dataclass
 class AgentConfig:
     """The model agent: what only it uses - how its code runs, what a direction
     aims for, its screen gates, its model and its time limits.
@@ -569,6 +616,10 @@ class AgentConfig:
     # discovery.capture_percent) is above min_capture_gain.
     min_gini_gain: float = 0.0
     min_capture_gain: Optional[float] = None
+    # Or the screen's main metrics by name, each with the gain it must clear - any
+    # registered metric of the task (an error's gain is its fall) and "capture";
+    # e.g. {aida_accuracy: 0.0, rmse: 0.0}. None: Gini and capture, as above.
+    screen_metrics: Optional[Dict[str, float]] = None
     # The time limits on its scripts; the model calls' are in llm.
     timeouts: "TimeoutsConfig" = field(default_factory=lambda: TimeoutsConfig())
     # The cheap checks on a feature (C0-C2), before the screen's fit.
@@ -586,8 +637,11 @@ class AgentConfig:
     # Models offered as a per-run choice, besides llm.model (the default).
     models: List[str] = field(default_factory=list)
     wiki: WikiConfig = field(default_factory=WikiConfig)
+    warehouse: WarehouseConfig = field(default_factory=WarehouseConfig)
 
     def __post_init__(self):
+        if isinstance(self.warehouse, dict):
+            self.warehouse = _subset(WarehouseConfig, self.warehouse)
         if isinstance(self.wiki, dict):
             self.wiki = _subset(WikiConfig, self.wiki)
         if self.wiki.cross_domain_cases not in ("summary", "open"):
@@ -613,6 +667,9 @@ class Config:
     analysis: AnalysisConfig = field(default_factory=AnalysisConfig)
     verdict: VerdictConfig = field(default_factory=VerdictConfig)
     agent: AgentConfig = field(default_factory=AgentConfig)
+    # A use case's own model families, metrics and group statistics: python files,
+    # from the project root (validation.plugins).
+    plugins: List[str] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, payload: Dict[str, Any]) -> "Config":
@@ -628,6 +685,7 @@ class Config:
             analysis=_subset(AnalysisConfig, payload.pop("analysis", None)),
             verdict=_subset(VerdictConfig, payload.pop("verdict", None)),
             agent=_subset(AgentConfig, payload.pop("agent", None)),
+            plugins=list(payload.pop("plugins", None) or []),
         )
         if payload:
             raise ValueError(f"unknown top-level config section(s): {sorted(payload)}")
@@ -705,11 +763,17 @@ class Config:
         tuning = self.model.tuning
         if tuning.mode not in ("shared", "per_variant"):
             raise ValueError(f"model.tuning.mode must be shared|per_variant, got {tuning.mode!r}")
-        if tuning.metric != "adj_gini":
-            raise ValueError(
-                "model.tuning.metric only supports 'adj_gini' - trials are scored with "
-                f"calc_adj_gini on the valid split. Got {tuning.metric!r}, which would have "
-                "been silently ignored.")
+        from validation import plugins
+
+        plugins.load(self.plugins, PROJECT_ROOT)
+        plugins.family(self.model.family)                  # registered, or says which are
+        unknown = sorted(set(self.analysis.metrics or []) - set(plugins.METRICS))
+        if unknown:
+            raise ValueError(f"analysis.metrics names unregistered metric(s) {unknown}; "
+                             f"registered: {sorted(plugins.METRICS)}")
+        if tuning.metric not in plugins.METRICS:
+            raise ValueError(f"model.tuning.metric must be a registered metric "
+                             f"{sorted(plugins.METRICS)}, got {tuning.metric!r}")
         if tuning.enabled and tuning.n_trials < 1:
             raise ValueError(f"model.tuning.n_trials must be >= 1, got {tuning.n_trials}")
         if tuning.enabled and tuning.mode == "shared" and tuning.tune_on not in self.model.variants:
@@ -735,6 +799,12 @@ class Config:
         for key in ("engine", "linkage_engine"):
             if getattr(self.agent, key) not in ("pandas", "spark"):
                 raise ValueError(f"agent.{key} must be pandas|spark, got {getattr(self.agent, key)!r}")
+        if self.agent.screen_metrics is not None:
+            known = {*plugins.metrics_for(self.model.task), "capture"}
+            unknown = sorted(set(self.agent.screen_metrics) - known)
+            if unknown or not self.agent.screen_metrics:
+                raise ValueError(f"agent.screen_metrics names {unknown or 'nothing'}; choose from "
+                                 f"{sorted(known)}")
         w = self.agent.level_weights
         if len(w) != 3 or any(x <= 0 for x in w) or not (w[0] > w[1] > w[2]):
             raise ValueError("agent.level_weights must be three positive numbers, decreasing "

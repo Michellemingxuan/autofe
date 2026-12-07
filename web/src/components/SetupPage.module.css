@@ -417,3 +417,10 @@
 .mNode:hover { border-color: var(--j-border-strong); }
 .mNodeBody { padding: 0 6px 4px; display: block; }
 .mNodeBody:empty { display: none; }
+.evalWide { grid-column: 1 / -1; }
+.evalWide textarea { width: 100%; box-sizing: border-box; resize: vertical; }
+.checkChips { display: flex; flex-wrap: wrap; gap: 6px; }
+.checkChip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border: 1px solid var(--j-border-strong); border-radius: var(--j-radius-pill); font-size: var(--j-fs-sm); cursor: pointer; }
+.checkChipOn { border-color: var(--j-accent-line); background: var(--j-accent-soft); }
+.checkChipFixed { cursor: default; color: var(--j-ink-3); background: var(--j-chip); border-color: var(--j-border); }
+.checkSource { font-size: var(--j-fs-meta); color: var(--j-accent-deep); background: var(--j-surface); border-radius: var(--j-radius-pill); padding: 0 5px; }

@@ -93,6 +93,10 @@ class RunParams:
     levels: list[str] | None = None        # subset of LEVELS
     sources: list[str] | None = None       # source names the agent may use
     ideas_per_round: int | None = None     # ideas asked for at a time
+    cases: list[str] | None = None         # wiki case ids of one area: their patterns direct the run
+    # The screen's main metrics, each with the gain it must clear (an error's gain
+    # is its fall); None: agent.screen_metrics, or Gini and capture by the two above.
+    screen_metrics: dict[str, float] | None = None
 
     def resolve(self, ws: Workspace) -> "RunParams":
         agent = ws.cfg.agent
@@ -113,6 +117,25 @@ class RunParams:
         sources = list(self.sources) if self.sources is not None else known
         capture = self.min_capture_gain if self.min_capture_gain is not None \
             else agent.min_capture_gain
+        chosen = self.screen_metrics if self.screen_metrics is not None else agent.screen_metrics
+        if chosen is None:
+            chosen = {"adj_gini": float(agent.min_gini_gain if self.min_gini_gain is None
+                                        else self.min_gini_gain),
+                      **({} if capture is None else {"capture": float(capture)})}
+        from validation import plugins
+        from validation.config import PROJECT_ROOT
+
+        plugins.load(ws.cfg.plugins, PROJECT_ROOT)
+        measurable = {*plugins.metrics_for(ws.cfg.model.task), "capture"}
+        unknown = sorted(set(chosen) - measurable)
+        if unknown or not chosen:
+            raise ValueError(f"screen metrics {unknown or 'none chosen'}: choose from "
+                             f"{sorted(measurable)}")
+        cases = None
+        if self.cases:
+            from agent import wiki
+
+            cases = [p.case_id for p in wiki.chosen_cases(self.cases)]
         return RunParams(
             K=int(self.K or agent.max_intents), model=self.model or agent.llm.model,
             # A data-request run's output is BigQuery SQL; its local checks still
@@ -123,8 +146,38 @@ class RunParams:
             min_capture_gain=None if capture is None else float(capture),
             levels=[lv for lv in LEVELS if lv in levels],
             sources=[s for s in sources if s in known],
-            ideas_per_round=max(3, int(self.ideas_per_round or agent.ideas_per_round)))
+            ideas_per_round=max(3, int(self.ideas_per_round or agent.ideas_per_round)),
+            cases=cases, screen_metrics={k: float(v) for k, v in chosen.items()})
 
+
+
+def metric_label(ws: Workspace, name: str) -> str:
+    """A screen metric as the analyst reads it: Gini, capture rate at the top x%,
+    or a registered metric's label."""
+    if name == "capture":
+        return f"capture rate (top {ws.cfg.discovery.capture_percent * 100:g}%)"
+    from validation import plugins
+
+    entry = plugins.METRICS.get(name)
+    return "Gini" if name == "adj_gini" else (entry.label if entry else name)
+
+
+def screen_metric_choices(ws: Workspace) -> list[dict[str, Any]]:
+    """The metrics a run may screen on: every registered one of the model's task, and
+    capture rate - each with which way is better."""
+    from validation import plugins
+    from validation.config import PROJECT_ROOT
+
+    plugins.load(ws.cfg.plugins, PROJECT_ROOT)
+    out = [{"name": n, "label": metric_label(ws, n), "help": plugins.METRICS[n].help,
+            "higher_is_better": plugins.METRICS[n].higher_is_better,
+            "source": plugins.METRICS[n].source}
+           for n in sorted(plugins.metrics_for(ws.cfg.model.task), key=lambda n: n != "adj_gini")]
+    out.insert(1 if out and out[0]["name"] == "adj_gini" else 0,
+               {"name": "capture", "label": metric_label(ws, "capture"),
+                "help": "The share of the target in the top scores", "higher_is_better": True,
+                "source": "built-in"})
+    return out
 
 # A mixed run's levels in priority order: L2 builds on additional data, so it
 # leads when a linked source is allowed; then L1; then L3, the costliest.
@@ -170,6 +223,12 @@ class Session:
     # from the pool each round (agent.themes.draw_theme).
     explore: bool = False
 
+    def access(self) -> Any:
+        """What this run may read in the wiki: the model's access, and its chosen cases."""
+        from agent import wiki
+
+        return wiki.access_for(self.ws.cfg, self.params.cases)
+
     @staticmethod
     def folder_for(ws: Workspace, run_id: str, kind: str = "direction") -> Path:
         root = Path(ws.cfg.agent.run_dir)
@@ -188,6 +247,13 @@ class Session:
                               if k in RunParams.__dataclass_fields__})
         params.K = params.K or started.get("K")
         params.sources = [s for s in (params.sources or []) if s in ws.sources()] or None
+        if params.cases:                     # shown again even if its cases left the wiki since
+            from agent import wiki
+
+            try:
+                wiki.chosen_cases(params.cases)
+            except (ValueError, OSError):
+                params.cases = None
         session = cls(ws, started.get("direction", ""), run_id=run_id, params=params,
                       explore=bool(started.get("explore")),
                       kind=kind, source=started.get("source"), **kwargs)
@@ -368,7 +434,8 @@ class Session:
                           "ideas_per_round": p.ideas_per_round,
                           "min_gini_gain": p.min_gini_gain,
                           "min_capture_gain": p.min_capture_gain,
-                          "levels": p.levels, "sources": p.sources},
+                          "levels": p.levels, "sources": p.sources, "cases": p.cases,
+                          "screen_metrics": p.screen_metrics},
                   sources=[s.summary() for n, s in self.ws.sources().items()
                            if n in p.sources])
 

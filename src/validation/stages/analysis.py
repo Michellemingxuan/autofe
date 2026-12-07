@@ -81,7 +81,15 @@ def _metrics_for_variant(
     splits: List[str],
     capture_percents: List[float],
     accuracy_bins: int,
+    extra_metrics: Optional[List[str]] = None,
+    plugin_paths: Optional[List[str]] = None,
 ) -> pd.DataFrame:
+    from validation import plugins
+
+    if extra_metrics:                      # a worker process imports the use case's file again
+        from validation.config import PROJECT_ROOT
+
+        plugins.load(plugin_paths, PROJECT_ROOT)
     rows = []
     for split in splits:
         if split not in result.predictions or split not in targets:
@@ -99,6 +107,12 @@ def _metrics_for_variant(
             capture_percents=capture_percents,
             accuracy_bins=accuracy_bins,
         )
+        for name in extra_metrics or []:
+            try:
+                scores[name] = float(plugins.METRICS[name].fn(frame, "actual", "pred"))
+            except Exception as exc:  # noqa: BLE001 - one metric failing leaves the others
+                logger.warning("metric %s failed on %s/%s: %s", name, result.name, split, exc)
+                scores[name] = float("nan")
         rows.append(
             {
                 "variant": result.name,
@@ -113,11 +127,42 @@ def _metrics_for_variant(
 # --------------------------------------------------------------------------- #
 # SHAP
 # --------------------------------------------------------------------------- #
+def _contributions_for_variant(result: ModelResult, frame: pd.DataFrame, chunk_size: int,
+                               family: str, plugin_paths: Optional[List[str]]) -> pd.DataFrame:
+    """Mean |contribution| per feature from another family's own per-row contributions;
+    none when the family gives none (its features then have no SHAP rank)."""
+    from validation.plugins import family_for
+
+    fam = family_for(family, plugin_paths)
+    model = fam.load(result.model_path)
+    sample = frame[result.features].to_numpy(dtype=np.float32, copy=False)
+    sum_abs, n_rows = np.zeros(len(result.features)), 0
+    for start in range(0, sample.shape[0], max(1, int(chunk_size))):
+        chunk = sample[start:start + max(1, int(chunk_size))]
+        values = fam.contributions(model, chunk, result.features, best_iteration=result.best_iteration)
+        if values is None:
+            logger.info("%s gives no per-row contributions: no SHAP ranks for %s", family, result.name)
+            return pd.DataFrame()
+        sum_abs += np.abs(np.asarray(values)[:, : len(result.features)]).sum(axis=0)
+        n_rows += len(chunk)
+    if not n_rows:
+        return pd.DataFrame()
+    out = pd.DataFrame({"variant": result.name, "feature": list(result.features),
+                        "mean_abs_shap": sum_abs / n_rows})
+    total = float(out["mean_abs_shap"].sum())
+    out["shap_share"] = out["mean_abs_shap"] / total if total > 0 else np.nan
+    out = out.sort_values("mean_abs_shap", ascending=False, ignore_index=True)
+    out["shap_rank"] = np.arange(1, len(out) + 1)
+    return out
+
+
 def _shap_for_variant(
     result: ModelResult,
     frame: pd.DataFrame,
     nthread: int,
     chunk_size: int,
+    family: str = "xgboost",
+    plugin_paths: Optional[List[str]] = None,
 ) -> pd.DataFrame:
     """Mean |SHAP| per feature for one variant, computed in row chunks.
 
@@ -130,6 +175,9 @@ def _shap_for_variant(
 
     if frame.empty or not result.features:
         return pd.DataFrame()
+
+    if family != "xgboost":
+        return _contributions_for_variant(result, frame, chunk_size, family, plugin_paths)
 
     import xgboost as xgb
 
@@ -301,6 +349,8 @@ def run_analysis(
             splits=splits,
             capture_percents=_capture_percents(cfg),
             accuracy_bins=cfg.analysis.accuracy_bins,
+            extra_metrics=extra_metrics(cfg),
+            plugin_paths=list(cfg.plugins),
         )
 
     metrics = (
@@ -414,6 +464,8 @@ def _run_shap(
             frame=frame,
             nthread=nthread,
             chunk_size=chunk_size,
+            family=cfg.model.family,
+            plugin_paths=list(cfg.plugins),
         )
 
     for result, computed in zip(explainable, frames):
@@ -425,6 +477,21 @@ def _run_shap(
         if frames
         else pd.DataFrame()
     )
+
+
+BUILT_IN = ("adj_gini", "accuracy")      # in every metrics row already (evaluate_predictions)
+
+
+def extra_metrics(cfg: Config) -> List[str]:
+    """The registered metrics computed beside Gini and capture: the config's
+    ``analysis.metrics``, or every one registered for the model's task."""
+    from validation import plugins
+    from validation.config import PROJECT_ROOT
+
+    plugins.load(cfg.plugins, PROJECT_ROOT)
+    names = (cfg.analysis.metrics if cfg.analysis.metrics is not None
+             else plugins.metrics_for(cfg.model.task))
+    return [n for n in names if n not in BUILT_IN]
 
 
 def _build_comparison(
@@ -468,6 +535,12 @@ def _build_comparison(
         ]
         wide = wide.join(captured)
 
+    for name in extra_metrics(cfg):
+        if name in metrics.columns:
+            more = metrics.pivot(index="variant", columns="split", values=name)
+            more.columns = [f"{name}_{c}" for c in more.columns]
+            wide = wide.join(more)
+
     notes = {r.name: r for r in results}
     wide["n_features"] = [len(notes[v].features) for v in wide.index]
     wide["note"] = [notes[v].note for v in wide.index]
@@ -490,6 +563,13 @@ def _build_comparison(
             wide[f"gini_gain_pct_{split}"] = [
                 g["gini_gain_pct"] for g in gains
             ]
+
+        # every other metric gets its gain over the baseline too
+        for name in extra_metrics(cfg):
+            for split in splits:
+                col = f"{name}_{split}"
+                if col in wide.columns:
+                    wide[f"{name}_gain_{split}"] = wide[col] - float(wide.loc[baseline, col])
 
         # capture rate is the metric a reviewer actually feels, so give it a gain too
         for percent in cfg.analysis.comparison_capture_percents:

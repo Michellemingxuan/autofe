@@ -17,7 +17,7 @@ const when = (ts: number) => new Date(ts * 1000).toLocaleString([], {
 const identity = (r: EvalResult) =>
   r.kind === 'feature' ? `f:${r.key ?? r.name}` : `c:${r.name}:${[...r.members].sort().join(',')}`
 
-type SortKey = 'gini' | 'screen' | 'evaluated' | 'name' | 'missing' | 'corr' | 'vgini' | 'vgini_screen' | 'level' | `capture:${string}`
+type SortKey = 'gini' | 'screen' | 'evaluated' | 'name' | 'missing' | 'corr' | 'vgini' | 'vgini_screen' | 'level' | `capture:${string}` | `metric:${string}`
 
 // A score level that moves more than this, either way, is marked.
 const LEVEL_SHIFT = 0.05
@@ -40,6 +40,8 @@ export function ResultsPage({ selected }: { selected: string | null }) {
   const [results, refreshResults] = usePolled(api.results, [], 15000)
   const [evaluations, refreshEvaluations] = usePolled(api.evaluations, [], 3000)
   const [base] = usePolled(api.baseModel, [], 15000)
+  // The registered metrics (validation.plugins): labels and formats for their columns.
+  const [plugins] = usePolled(api.plugins, [], 60000)
   const pick = selection(selected)
   const select = (evalId: string, variant: string | null) =>
     navigate('results', variant ? `${evalId}.${variant}` : evalId)
@@ -69,6 +71,15 @@ export function ResultsPage({ selected }: { selected: string | null }) {
     return [...all].sort((a, b) => Number(b.slice(3)) - Number(a.slice(3)))
   }, [results])
 
+  // Further metrics measured beside Gini and capture - a use case's own among them;
+  // the config's analysis.metrics first, in its order.
+  const metrics = useMemo(() => {
+    const all = new Set((results ?? []).flatMap((r) => Object.keys(r.metric_gain ?? {})))
+    const first = (plugins?.measured ?? []).filter((m) => all.has(m))
+    return [...first, ...[...all].filter((m) => !first.includes(m)).sort()]
+  }, [results, plugins])
+  const metricOf = (name: string) => plugins?.metrics.find((m) => m.name === name)
+
   // Every evaluation of each variant - the latest is the row, all go when it is removed.
   const byVariant = useMemo(() => {
     const out = new Map<string, EvalResult[]>()
@@ -90,6 +101,7 @@ export function ResultsPage({ selected }: { selected: string | null }) {
       if (sort.key === 'vgini') return r.variable_gini ?? -Infinity
       if (sort.key === 'vgini_screen') return r.screen_variable_gini ?? -Infinity
       if (sort.key === 'level') return r.score_change == null ? -Infinity : Math.abs(r.score_change)
+      if (sort.key.startsWith('metric:')) return r.metric_gain?.[sort.key.slice(7)] ?? -Infinity
       return r.capture_gain[sort.key.slice(8)] ?? -Infinity
     }
     return out.sort((a, b) => {
@@ -119,7 +131,7 @@ export function ResultsPage({ selected }: { selected: string | null }) {
     <td className={`${s.num} ${s.dim}`}>{when(r.evaluated)}</td>
   )
   const Gains = (r: Row) => (r.trained === false ? (
-    <td colSpan={2 + captures.length} className={s.notTrained} title={r.not_trained ?? undefined}>
+    <td colSpan={2 + captures.length + metrics.length} className={s.notTrained} title={r.not_trained ?? undefined}>
       {r.not_trained?.startsWith('training failed') ? 'training failed' : 'not trained - dropped before modelling'}
     </td>
   ) : (
@@ -128,6 +140,11 @@ export function ResultsPage({ selected }: { selected: string | null }) {
       {captures.map((c) => (
         <td key={c} className={`${s.num} ${tone(r.capture_gain[c])}`}>{signed(r.capture_gain[c], 3)}</td>
       ))}
+      {metrics.map((m) => {
+        const v = r.metric_gain?.[m] ?? null
+        const better = metricOf(m)?.higher_is_better === false && v != null ? -v : v
+        return <td key={m} className={`${s.num} ${tone(better)}`}>{signed(v, 4)}</td>
+      })}
       {Level(r)}
     </>
   ))
@@ -135,6 +152,11 @@ export function ResultsPage({ selected }: { selected: string | null }) {
     <>
       <Head k="gini" label="Test Δ Gini" />
       {captures.map((c) => <Head key={c} k={`capture:${c}`} label={`Δ capture ${c.slice(3)}%`} />)}
+      {metrics.map((m) => (
+        <Head key={m} k={`metric:${m}`} label={`Δ ${metricOf(m)?.label ?? m}`}
+              hint={[metricOf(m)?.help, metricOf(m)?.source !== 'built-in' ? `from ${metricOf(m)?.source}` : '']
+                .filter(Boolean).join(' · ') || undefined} />
+      ))}
       <Head k="level" label="Score level change"
             hint="The mean predicted probability on test, base's → this model's, and the relative change. A new feature should not move the level much." />
     </>
@@ -179,7 +201,7 @@ export function ResultsPage({ selected }: { selected: string | null }) {
   return (
     <div className={s.page}>
       <header className={s.header}>
-        <span className={`eyebrow ${s.eyebrow}`}>Step 3 · Evaluate</span>
+        <span className={`eyebrow ${s.eyebrow}`}>Step 4 · Evaluate</span>
         <h1 className={s.title}>Metrics results</h1>
       </header>
 
@@ -201,7 +223,7 @@ export function ResultsPage({ selected }: { selected: string | null }) {
                     title="Every row shown - the filter applies - with its metrics and its target cases, as CSV"
                     onClick={async () => {
                       setDownloading(true)
-                      try { await downloadResults([...singles, ...combos], captures) } finally { setDownloading(false) }
+                      try { await downloadResults([...singles, ...combos], captures, metrics) } finally { setDownloading(false) }
                     }}>
               {downloading ? 'Preparing…' : `Download CSV (${rows.length})`}
             </button>
@@ -419,7 +441,7 @@ type Row = EvalResult
 /** The results as shown - every row, its metrics, and what its model did on the
  *  target cases (each model flagging its own top share of test, as on Inference
  *  results) - as a CSV file. */
-async function downloadResults(rows: Row[], captures: string[]) {
+async function downloadResults(rows: Row[], captures: string[], metrics: string[] = []) {
   const details: Record<string, InferenceDetail | null> = {}
   await Promise.all([...new Set(rows.map((r) => r.eval_id))].map((id) =>
     api.inference(id).then((d) => { details[id] = d }).catch(() => { details[id] = null })))
@@ -438,6 +460,7 @@ async function downloadResults(rows: Row[], captures: string[]) {
   const head = ['feature_id', 'member_feature_ids', 'kind', 'name', 'members', 'direction', 'level',
     'run_id', 'eval_id', 'evaluated', 'test_gini_gain',
     ...captures.map((c) => `capture_gain_${c}_test`),
+    ...metrics.map((m) => `${m}_gain_test`),
     'screen_gini_gain', 'variable_gini_screen', 'variable_gini_oot', 'variable_gini_oot_note',
     'missing_rate', 'max_corr', 'max_corr_with',
     'score_mean_base', 'score_mean_model', 'score_level_change', 'shap_rank', 'shap_of', 'shap_share',
@@ -451,6 +474,7 @@ async function downloadResults(rows: Row[], captures: string[]) {
       r.members.join(' + '), r.direction, r.level, r.run_id, r.eval_id,
       new Date(r.evaluated * 1000).toISOString(), r.gini_gain,
       ...captures.map((p) => r.capture_gain[p]),
+      ...metrics.map((m) => r.metric_gain?.[m] ?? null),
       r.screen_gain, r.screen_variable_gini, r.variable_gini, r.variable_gini_note,
       r.missing_rate, r.max_corr, r.max_corr_with,
       r.score_base, r.score_mean, r.score_change, r.shap[0]?.rank, r.shap[0]?.of, r.shap[0]?.share,
@@ -559,7 +583,7 @@ function ModelCard({ card }: { card: BaseModelCard | null }) {
         <span className={s.chev}>{open ? '▾' : '▸'}</span>
         <span className={s.modelTitle}>Base model</span>
         <span className={s.modelFacts}>
-          XGBoost · <b>{card.n_features.toLocaleString()}</b> features · test Gini <b>{card.gini.test?.toFixed(4) ?? '–'}</b>
+          {card.family && card.family !== 'xgboost' ? card.family : 'XGBoost'} · <b>{card.n_features.toLocaleString()}</b> features · test Gini <b>{card.gini.test?.toFixed(4) ?? '–'}</b>
         </span>
         <span className={s.meta}>target <code>{card.target}</code> · from the evaluation of {when(card.evaluated)}</span>
       </button>

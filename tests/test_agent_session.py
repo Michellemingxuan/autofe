@@ -108,7 +108,7 @@ def test_each_kind_of_run_is_briefed_with_its_skills(workspace):
     assert list(direction.skills) == ["ideas", "data_sourcing", "feature", "evaluate"]
     text = brief(direction)
     assert "## Skill: feature" in text and "def build(spark, sources, base)" in text
-    assert "capture-rate gain" in text and "report_findings" in text
+    assert "capture rate (top" in text and "report_findings" in text
     linkage = Session(workspace, "Link spends", kind="linkage", source="spends")
     assert list(linkage.skills) == ["data_sourcing"]
     assert "## Skill: data_sourcing" in linkage_brief(linkage)
@@ -124,6 +124,9 @@ def test_planted_feature_verifies_through_linkage(workspace):
                                    PAY_TO_SPEND)
     assert reply["verified"], reply
     assert reply["gini_gain"] > 0.03 and reply["capture_gain"] is not None
+    built = session.ledger[-1]["complexity"]
+    assert (built["tables"], built["depth"], built["time_windows"]) == (2, 1, 1)
+    assert built["input_columns"] == ["amount"]     # event_dt, as_of and id place rows
     events = [e["event"] for e in session.events]
     assert "approval_required" in events and "feature_verified" in events
     assert (session.run_dir / "features" / "pay_to_spend_90d.py").exists()
@@ -203,6 +206,11 @@ def test_c1_makes_the_redundancy_call_not_the_screen_guard(workspace):
 
     # The guard sits above C1's limit, so a feature C2 saves from C1 is fitted.
     assert workspace.screener.redundancy_max_abs == REBUILT > workspace.cfg.agent.checks.max_model_rho
+    # The screen fits the model the evaluation fits: its objective, and the config's params.
+    from validation.plugins import model_params
+
+    assert workspace.screener.params["objective"] == model_params(workspace.cfg)["objective"] \
+        == ("binary:logistic" if workspace.cfg.model.task == "binary" else "reg:squarederror")
 
 
 def test_repeated_failures_become_a_lesson_and_old_results_are_cut():
@@ -504,8 +512,29 @@ def test_the_analysts_capture_gate_can_hold_back_a_gini_win(no_history):
         assert propose_linkage(session, source, LINK, "event_dt")["ok"]
     reply = screen_feature(session, "pay_to_spend_90d", "d", "L2", PAY_TO_SPEND)
     assert reply["gini_gain"] > 0.03 and not reply["verified"]
-    assert "capture-rate gain" in reply["reason"]
-    assert reply["gates"] == {"min_gini_gain": 0.0, "min_capture_gain": 1.0}
+    assert "capture rate (top" in reply["reason"]
+    assert reply["gates"] == {"adj_gini": 0.0, "capture": 1.0}
+
+
+def test_a_run_screens_on_the_metrics_the_analyst_chose(no_history):
+    from validation.plugins import improvement
+
+    workspace = no_history
+    # Only the model's task's metrics, and capture: an error of an amount is not on offer.
+    with pytest.raises(ValueError, match="screen metrics \\['rmse'\\]"):
+        RunParams(screen_metrics={"rmse": 0.0}).resolve(workspace)
+    session = _session(workspace, "payments vs spend",
+                       params=RunParams(K=1, screen_metrics={"accuracy": 1.0}))
+    assert session.params.screen_metrics == {"accuracy": 1.0}
+    for source in ("payments", "spends"):
+        assert propose_linkage(session, source, LINK, "event_dt")["ok"]
+    reply = screen_feature(session, "pay_to_spend_90d", "d", "L2", PAY_TO_SPEND)
+    # Gini still shows, but the gate is accuracy's: a gain no feature can reach.
+    assert reply["gini_gain"] > 0.03 and not reply["verified"]
+    assert set(reply["gains"]) == {"accuracy"} and reply["gains"]["accuracy"] is not None
+    assert "Accuracy gain" in reply["reason"] and reply["gates"] == {"accuracy": 1.0}
+    # An error's gain is its fall.
+    assert improvement("rmse", 2.0, 1.5) == 0.5 and improvement("accuracy", 0.5, 0.7) == pytest.approx(0.2)
 
 
 SPEC = """# Early cures
@@ -1770,6 +1799,54 @@ def test_a_feature_the_enforced_gates_drop_still_shows_in_the_results(no_history
     assert "run.gates: enforce" in row["not_trained"]
 
 
+def test_the_preliminary_results_set_a_pool_feature_on_the_cases_against_non_cases(no_history,
+                                                                                 monkeypatch):
+    from agent.preliminary import preliminary
+
+    workspace = no_history
+    tc = workspace.cfg.discovery.additional_data.target_cases
+    monkeypatch.setattr(tc, "compare", ["bureau_score", "not_a_column"])
+    monkeypatch.setattr(tc, "negatives", 300)
+    session = _session(workspace, "payments vs spend", params=RunParams(K=1))
+    for source in ("payments", "spends"):
+        assert propose_linkage(session, source, LINK, "event_dt")["ok"]
+    assert screen_feature(session, "pay_to_spend_90d", "d", "L2", PAY_TO_SPEND)["verified"]
+    key = f"{session.run_id}:pay_to_spend_90d"
+    with pytest.raises(ValueError, match="not in the feature pool"):
+        preliminary(workspace, ["nope:x"])
+
+    # No evaluation: the feature is computed on the cases, the negatives are the screen's.
+    out = preliminary(workspace, [key], bin_days=60)
+    assert [f["column"] for f in out["features"]] == ["pay_to_spend_90d"]
+    assert out["groups"]["positive"] == 24 and 0 < out["groups"]["negative"] <= 300
+    assert out["compare"] == ["bureau_score"] and any("not_a_column" in n for n in out["notes"])
+    assert any("last row" in n for n in out["notes"])                   # no event column set
+    kept = list((Path(workspace.cfg.agent.run_dir) / "preliminary" / "cases").glob("*.parquet"))
+    assert len(kept) == 1                                               # kept for the next call
+    # Statistics per series: every registered one, the cases at their last row vs the non-cases.
+    for name in ("pay_to_spend_90d", "bureau_score"):
+        stats = out["stats"][name]
+        assert stats["n_pos"] == 24 and stats["n_neg"] == out["groups"]["negative"]
+        assert {"mean_diff", "std_mean_diff", "separation"} <= set(stats)
+        assert stats["cutoff_side"] in (">=", "<=") and 0 <= stats["react_neg"] <= 1
+        assert stats["react_pos"] - stats["react_neg"] >= 0     # the threshold favours the cases
+    # Curves for both groups over the days before the event, in 60-day bins, latest last.
+    for group in ("positive", "negative"):
+        curve = out["curves"][group]["pay_to_spend_90d"]
+        assert curve and [c["days"] for c in curve] == sorted({c["days"] for c in curve}, reverse=True)
+        assert all(c["days"] % 60 == 0 for c in curve) and curve[-1]["days"] == 0
+    curve = out["curves"]["positive"]["pay_to_spend_90d"]
+    ref = out["negatives"]["pay_to_spend_90d"]
+    assert curve[-1]["z"] == pytest.approx((curve[-1]["median"] - ref["mean"]) / ref["std"])
+    # Single timelines on both sides, for a case beside a non-case; none is a case.
+    positive, negative = out["timelines"]["positive"], out["timelines"]["negative"]
+    assert len(positive) == 24 and positive["900000"][-1]["days"] == 0
+    assert negative and not set(negative) & set(positive)
+    assert all(r["days"] >= 0 for rows in negative.values() for r in rows)
+    again = preliminary(workspace, [key], bin_days=60)                  # from what was kept
+    assert again["stats"] == out["stats"]
+
+
 def test_inference_scores_the_target_cases_with_base_and_the_variant(no_history):
     import pandas as pd
 
@@ -1835,6 +1912,84 @@ def test_inference_scores_the_target_cases_with_base_and_the_variant(no_history)
         for line in lines) + "\n")
     again = Inference(workspace, evaluation.eval_id, flag_top=0.05).run()   # replaces the first
     assert again["cutoffs"]["base"] == pytest.approx(result["cutoffs"]["base"], rel=1e-3)
+
+
+def test_a_warehouse_evaluation_builds_each_feature_as_checked_sql(no_history, tmp_path, monkeypatch):
+    """With agent.warehouse on, a feature is written as SQL, checked on the screen ids
+    against its screened values (a wrong draft goes back with the rows that differ),
+    exported over the full splits, downloaded and joined by id."""
+    import numpy as np
+    import pandas as pd
+
+    from agent import warehouse
+    from agent.evaluate import Evaluation
+
+    workspace = no_history
+    session = _session(workspace, "payments vs spend", params=RunParams(K=1))
+    for source in ("payments", "spends"):
+        assert propose_linkage(session, source, LINK, "event_dt")["ok"]
+    assert screen_feature(session, "pay_to_spend_90d", "d", "L2", PAY_TO_SPEND)["verified"]
+    key = f"{session.run_id}:pay_to_spend_90d"
+    local = Evaluation(workspace, [key], {}).materialise()        # what the scripts build here
+    id_col = workspace.id_col
+    truth = pd.concat(f[[id_col, "pay_to_spend_90d"]] for f in local.values()).drop_duplicates(id_col)
+    screened = pd.read_parquet(session.run_dir / "values" / "pay_to_spend_90d.parquet")
+    screened.columns = ["id", "value"]
+
+    class Stand(warehouse.Warehouse):
+        exported: list = []
+
+        def estimate(self, sql):
+            return 2 * 10**9
+
+        def upload_ids(self, ids, name):
+            self.ids = ids.astype(str)
+            return f"proj.ds.{name}"
+
+        def query(self, sql):                      # the check: the screened values, or off by one
+            values = screened.set_index(screened["id"].astype(str))["value"].reindex(self.ids)
+            return pd.DataFrame({id_col: self.ids.to_numpy(),
+                                 "pay_to_spend_90d": (values + ("WRONG" in sql)).to_numpy()})
+
+        def export(self, sql, name):
+            Stand.exported.append(sql)
+            return f"gs://bucket/{name}.csv"
+
+        def download(self, uri, path):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            truth.to_csv(path, index=False)
+            return path
+
+    monkeypatch.setitem(warehouse.WAREHOUSES, "stand", Stand)
+    w = workspace.cfg.agent.warehouse
+    monkeypatch.setattr(w, "backend", "stand")
+    monkeypatch.setattr(w, "splits", {"train": "proj.ds.train", "valid": "proj.ds.oos", "test": "proj.ds.oot"})
+    monkeypatch.setattr(w, "sources", {"payments": "proj.ds.payments", "spends": "proj.ds.spends"})
+    monkeypatch.setattr(w, "check_rows", 50)
+    prompts, drafts = [], iter([warehouse.Draft(sql="SELECT 1 AS WRONG"),
+                                warehouse.Draft(sql="WITH p AS (SELECT 1)\nSELECT * FROM p -- RIGHT")])
+    monkeypatch.setattr(warehouse, "TRANSLATOR", lambda cfg, prompt: (prompts.append(prompt), next(drafts))[1])
+    evaluation = Evaluation(workspace, [key], {})
+    frames = warehouse.materialise(evaluation)
+    for split, frame in frames.items():                       # through a CSV: to its precision
+        assert np.allclose(frame["pay_to_spend_90d"], local[split]["pay_to_spend_90d"], equal_nan=True)
+    # The draft that missed went back with the rows that differ; the second passed.
+    assert len(prompts) == 2 and "50 of 50 differ" in prompts[1] and '"python"' in prompts[1]
+    assert "proj.ds.payments" in prompts[0] and "def build" in prompts[0] and "def link" in prompts[0]
+    checked = [e for e in evaluation.log.events if e["event"] == "sql_checked"]
+    assert [e["ok"] for e in checked] == [False, True]
+    assert (evaluation.folder / "sql" / "pay_to_spend_90d.sql").read_text().endswith("-- RIGHT")
+    # Exported over every id of the split tables, its own WITH continuing `base`.
+    full = Stand.exported[0]
+    assert full.startswith("WITH base AS (") and "UNION DISTINCT" in full and "`proj.ds.oot`" in full
+    assert ",\np AS (SELECT 1)" in full
+    # Translated once: a second evaluation reuses the checked SQL.
+    warehouse.materialise(Evaluation(workspace, [key], {}))
+    assert len(prompts) == 2
+    # A query that would scan more than allowed is refused before it runs.
+    monkeypatch.setattr(w, "max_gb", 1.0)
+    with pytest.raises(RuntimeError, match="would scan 2.0 GB"):
+        warehouse.materialise(Evaluation(workspace, [key], {}))
 
 
 def test_ids_repeated_in_the_full_data_are_built_once_and_go_to_every_row(no_history, tmp_path):
@@ -2845,6 +3000,81 @@ def test_an_exploration_draws_the_patterns_of_the_home_domains_cases_first(no_hi
     session.round = 2
     third = themes.draw_theme(session)
     assert third["theme"] == "payment counts" and "case" not in third
+
+
+def test_a_run_drawn_from_chosen_cases_reads_them_and_not_the_areas_others(no_history, tmp_path,
+                                                                           monkeypatch):
+    from agent import themes, wiki
+    from agent.agent import _cases_message
+
+    root = tmp_path / "wiki"
+    for pid, pattern in [("customer_management/cards/cases/CR-7", "Minimum pay slide"),
+                         ("customer_management/cards/cases/CR-8", "Cash advance burst"),
+                         ("customer_management/cards/cases/CR-9", "Line increase then default"),
+                         ("fraud/takeover/cases/F-2", "Takeover then spend")]:
+        path = root / "domains" / f"{pid}.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("---\ntitle: A case\nsummary: s\n---\n" + _case("A case", pattern) + "\n")
+    (root / "domains/customer_management/cards/cases/summary.md").write_text(
+        "---\ntitle: What the cases teach\nsummary: s\n---\n# What the cases teach\n\nTogether.\n")
+    (root / "domains/customer_management/cards/cases/CR-0.md").write_text(
+        "---\ntitle: No patterns\nsummary: s\n---\n# No patterns\n\n## Key points\n\nx\n")
+    monkeypatch.setattr(wiki, "WIKI_DIR", root)
+    monkeypatch.setattr(no_history.cfg.agent.wiki, "domain", "customer_management/cards")
+    themes.save(no_history, ["payment counts"])
+    # The form's list: cases with patterns, by area.
+    assert [c["case_id"] for c in themes.case_list()] == ["CR-7", "CR-8", "CR-9", "F-2"]
+    # Chosen ids are checked: known, of one area, with patterns to draw.
+    for bad, said in [(["CR-404"], "no case page"), (["CR-7", "F-2"], "several areas"),
+                      (["CR-0"], "no Patterns")]:
+        with pytest.raises(ValueError, match=said):
+            RunParams(cases=bad, levels=["L1"]).resolve(no_history)
+    session = _session(no_history, "Cases: CR-7, CR-8 - look at cash", explore=True,
+                       params=RunParams(K=2, levels=["L1"], cases=["cr-7", "CR-8"]))
+    assert session.params.cases == ["CR-7", "CR-8"]
+    # The area's other cases are held out; the chosen ones, the summary and other areas' rules stay.
+    access = session.access()
+    held = wiki.read("domains/customer_management/cards/cases/CR-9", access, root)
+    assert not held["ok"] and "held out" in held["error"]
+    assert wiki.read("domains/customer_management/cards/cases/CR-7", access, root)["ok"]
+    assert wiki.read("domains/customer_management/cards/cases/summary", access, root)["ok"]
+    assert not wiki.read("domains/fraud/takeover/cases/F-2", access, root)["ok"]   # cross-domain, as ever
+    assert "CR-9" not in wiki.brief_index(access, root)
+    # Its themes are the chosen cases' patterns only - no made themes, no other case.
+    assert {t["theme"] for t in themes.pool(no_history, session.params.cases)["themes"]} \
+        == {"Minimum pay slide", "Cash advance burst"}
+    drawn = {themes.draw_theme(session)["theme"]}
+    session.round = 1
+    drawn.add(themes.draw_theme(session)["theme"])
+    session.round = 2
+    assert drawn == {"Minimum pay slide", "Cash advance burst"}
+    assert not themes.draw_theme(session)["ok"]                     # every pattern drawn: report
+    message = _cases_message(session)
+    assert "CR-7, CR-8, of customer_management/cards" in message and "held out" in message
+    assert "The analyst adds: look at cash" in message
+    # Recorded with the run, and a run's chosen cases do not count as a theme explored.
+    session.start()
+    assert session.events[-1]["params"]["cases"] == ["CR-7", "CR-8"]
+    assert "cases: cr-7, cr-8 - look at cash" not in themes.explored(no_history)
+
+
+def test_the_themes_read_what_the_wiki_knows(no_history, tmp_path, monkeypatch):
+    from agent import themes, wiki
+
+    root = tmp_path / "wiki"
+    for pid, title, body in [
+            ("customer_management/cards/signals", "Signals", "- [kp-0001] (+2/-1) **Pay-rate cliff** - a sudden fall"),
+            ("fraud/takeover/contact", "Contact changes", "Details change before spend.")]:
+        path = root / "domains" / f"{pid}.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"---\ntitle: {title}\nsummary: {title} in short.\n---\n# {title}\n\n{body}\n")
+    monkeypatch.setattr(wiki, "WIKI_DIR", root)
+    monkeypatch.setattr(no_history.cfg.agent.wiki, "domain", "customer_management/cards")
+    known = themes.wiki_digest(no_history)
+    # The home area's points, without ids or counts; other domains in a line each.
+    assert "* Pay-rate cliff - a sudden fall" in known and "kp-0001" not in known and "+2/-1" not in known
+    assert "Other domains, to borrow from:\n* Contact changes (fraud/takeover)" in known
+    assert "What the wiki knows:" in themes.context_of(no_history)
 
 
 def test_four_domains_with_subdomains_and_the_home_is_a_subdomain(tmp_path):

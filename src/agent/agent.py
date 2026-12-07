@@ -182,11 +182,23 @@ async def _ideas_stage(session: Session, task: str) -> list[Any]:
     return items
 
 
+def _cases_message(session: Session) -> str:
+    """The start of a run drawn from chosen cases: which, of what area, and any words
+    the analyst added."""
+    from agent import wiki
+
+    chosen = wiki.chosen_cases(session.params.cases)
+    said = session.direction.split(" - ", 1)[1] if " - " in session.direction else ""
+    return message("cases", cases=", ".join(p.case_id for p in chosen), area=chosen[0].domain,
+                   note=f" The analyst adds: {said}" if said else "")
+
+
 async def _direction(session: Session) -> None:
     """A direction, in rounds within one conversation: ideas, then proposals on them
     until the round's ideas are used - then the next round's ideas, knowing what
     worked - until the report."""
-    start = (message("explore") if session.explore
+    start = (_cases_message(session) if session.params.cases
+             else message("explore") if session.explore
              else message("direction", direction=session.direction))
     items = await _ideas_stage(session, start + "\n\n" + message("ideas", **_focus(session)))
     while not session.cancelled:

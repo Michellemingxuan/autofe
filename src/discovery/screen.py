@@ -76,6 +76,15 @@ class ScreenResult:
         }
 
 
+def _safely(fn: Callable[[pd.DataFrame, str, str], float], scored: pd.DataFrame) -> float:
+    """A further metric, or NaN when it cannot be computed here - one metric that
+    does not fit the data never stops the screen."""
+    try:
+        return float(fn(scored, "y", "p"))
+    except Exception:  # noqa: BLE001 - reported as no value
+        return float("nan")
+
+
 class Screener:
     """
     Holds the sample and the baseline, and scores candidates against it.
@@ -101,7 +110,14 @@ class Screener:
         redundancy_max_abs: float | None = None,
         column_aliases: Mapping[str, str] | None = None,
         also_score: Mapping[str, Callable[[pd.DataFrame, str, str], float]] | None = None,
+        family: Any = None,
+        beside: Sequence[str] = (),
     ):
+        # The model family the evaluation fits too (validation.families); None is
+        # XGBoost through fit_booster, as before. `beside`: columns of the frames the
+        # family needs next to the features (a treatment), never features.
+        self.family = family
+        self.beside = list(beside)
         if not len(train) or not len(valid):
             raise ValueError("the screen needs rows to fit on and rows to score on; "
                              f"got {len(train)} and {len(valid)}")
@@ -112,7 +128,7 @@ class Screener:
         self._eval_rows = np.arange(len(train), len(self.sample))
         self.target = target
         self.base_features = list(base_features)
-        self.params = self._measurable(params)
+        self.params = family.measurable(params) if family is not None else self._measurable(params)
         self.score = score
         # Further metrics read off the same fits, each reported as its own gain:
         # the agent's analyst gates a feature on Gini and capture rate at once.
@@ -184,25 +200,24 @@ class Screener:
         is what fit_booster watches for early stopping, and the screen must not
         tune itself on the rows it is scoring.
         """
-        fitted = fit_booster(
-            {
-                "train": matrix.iloc[self._train_rows].to_numpy(dtype=float),
-                "eval": matrix.iloc[self._eval_rows].to_numpy(dtype=float),
-            },
-            {
-                "train": self._y[self._train_rows],
-                "eval": self._y[self._eval_rows],
-            },
-            list(names),
-            self.params,
-            num_boost_round=self.num_boost_round,
-            nthread=self.nthread,
-        )
+        matrices = {"train": matrix.iloc[self._train_rows].to_numpy(dtype=float),
+                    "eval": matrix.iloc[self._eval_rows].to_numpy(dtype=float)}
+        targets = {"train": self._y[self._train_rows], "eval": self._y[self._eval_rows]}
+        if self.family is None:
+            fitted = fit_booster(matrices, targets, list(names), self.params,
+                                 num_boost_round=self.num_boost_round, nthread=self.nthread)
+        else:
+            beside = ({"train": self.sample.iloc[self._train_rows][self.beside].reset_index(drop=True),
+                       "eval": self.sample.iloc[self._eval_rows][self.beside].reset_index(drop=True)}
+                      if self.beside else None)
+            fitted = self.family.fit(matrices, targets, list(names), self.params,
+                                     num_boost_round=self.num_boost_round, nthread=self.nthread,
+                                     columns=beside)
         self._last_predictions = np.asarray(fitted.predictions["eval"], dtype=float)
         scored = pd.DataFrame(
             {"y": self._y[self._eval_rows], "p": fitted.predictions["eval"]}
         )
-        also = {key: float(fn(scored, "y", "p")) for key, fn in self.also_score.items()}
+        also = {key: _safely(fn, scored) for key, fn in self.also_score.items()}
         return float(self.score(scored, "y", "p")), also
 
     def evaluate(self, code: str, reserved_names: Sequence[str] = ()) -> ScreenResult:

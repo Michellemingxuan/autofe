@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, rerunDraft, usePolled, type RerunDraft } from '../api'
 import { navigate } from '../App'
-import type { Level, Params, RunSummary, Workspace } from '../types'
+import type { Level, Params, RunSummary, ScreenMetricChoice, WikiCase, Workspace } from '../types'
 import { SOURCE_STATE } from './Rail'
 import s from './NewDirection.module.css'
 
@@ -36,6 +36,7 @@ const when = (ts: number) => new Date(ts * 1000).toLocaleString([], {
 export function NewDirection({ workspace, runs, initialDirection, busy, onStarted, onQueued }: Props) {
   const [direction, setDirection] = useState(initialDirection ?? '')
   const [themePool] = usePolled(api.themes, [], 5000)
+  const [wikiCases] = usePolled(api.cases, [], 15000)
   const [params, setParams] = useState<Params | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [starting, setStarting] = useState(false)
@@ -82,8 +83,9 @@ export function NewDirection({ workspace, runs, initialDirection, busy, onStarte
 
   if (!workspace || !params) return <div className={s.wrap}>Loading…</div>
   const pool = themePool?.themes ?? []
-  const open = !direction.trim()                // no direction: an open exploration
-  const unexplored = pool.filter((t) => t.runs === 0).length
+  const chosen = params.cases ?? []
+  const fromCases = chosen.length > 0           // drawn from reviewed cases: their patterns direct it
+  const open = !fromCases && !direction.trim()  // no direction: an open exploration
   const set = <K extends keyof Params>(key: K, value: Params[K]) => setParams({ ...params, [key]: value })
   const toggle = <T,>(list: T[], item: T) =>
     list.includes(item) ? list.filter((x) => x !== item) : [...list, item]
@@ -143,13 +145,8 @@ export function NewDirection({ workspace, runs, initialDirection, busy, onStarte
               <button className={s.seenLink} onClick={() => navigate('discover', earlier.run_id)}>Open that run ›</button>
             </div>
           )}
-          <div className={s.hint}>
-            {pool.length
-              ? <>Or leave it empty for an open exploration: each round the agent draws a theme from
-                  the pool - {pool.length} themes, {unexplored} not explored yet - the least explored first.</>
-              : themePool?.generating ? 'The theme pool for open explorations is being made…'
-              : 'Leaving it empty needs the theme pool, made in Setup from the task description.'}
-          </div>
+          <CasePicker cases={wikiCases ?? []} chosen={chosen}
+                      setChosen={(ids) => set('cases', ids.length ? ids : null)} />
           <div className={s.examples}>
             {EXAMPLES.map((x) => (
               <button key={x} className={s.example} onClick={() => setDirection(x)}>{x}</button>
@@ -191,18 +188,12 @@ export function NewDirection({ workspace, runs, initialDirection, busy, onStarte
           </div>
 
           {!l3Only && (
-          <div className={s.row2}>
-            <Field label="Min Gini gain" hint="A verified feature must beat this">
-              <input type="number" step={0.001} value={params.min_gini_gain}
-                     onChange={(e) => set('min_gini_gain', Number(e.target.value) || 0)} />
+            <Field label="Screening metrics"
+                   hint="A feature is verified when it gains more than the minimum on each metric ticked - for an error, a fall">
+              <ScreenMetrics choices={workspace.choices.screen_metrics ?? []}
+                             value={params.screen_metrics ?? legacyGates(params)}
+                             onChange={(v) => set('screen_metrics', v)} />
             </Field>
-            <Field label={`Min capture-rate gain${params.capture_percent ? ` · top ${params.capture_percent * 100}%` : ''}`}
-                   hint="…and this, if set; blank = not gated">
-              <input type="number" step={0.001} value={params.min_capture_gain ?? ''}
-                     onChange={(e) => set('min_capture_gain',
-                                          e.target.value === '' ? null : Number(e.target.value))} />
-            </Field>
-          </div>
           )}
 
           <Field label="Levels">
@@ -211,9 +202,8 @@ export function NewDirection({ workspace, runs, initialDirection, busy, onStarte
                 <label key={l.level} className={`${s.level} ${params.levels.includes(l.level) ? s.levelOn : ''}`}>
                   <input type="checkbox" checked={params.levels.includes(l.level)}
                          onChange={() => set('levels', toggle(params.levels, l.level))} />
-                  <span className={s.levelText}>
+                  <span className={s.levelText} title={l.text}>
                     <span className={s.levelTitle}>{l.title}</span>
-                    <span className={s.levelHint}>{l.text}</span>
                   </span>
                 </label>
               ))}
@@ -283,10 +273,12 @@ export function NewDirection({ workspace, runs, initialDirection, busy, onStarte
 
           <div className={s.startRow}>
             <button className={s.start} disabled={(open && !pool.length) || starting || noFeatureLevel}
+                    title={open && !pool.length ? 'An open exploration needs the theme pool' : undefined}
                     onClick={() => start()}>
               {starting ? 'Starting…'
                 : busy ? 'Add to the queue'
                 : rerun ? 'Re-run, replacing the earlier run'
+                : fromCases ? `Start from ${chosen.length} case${chosen.length === 1 ? '' : 's'}`
                 : open ? 'Start an open exploration'
                 : l3Only ? 'Start data-request run' : 'Start direction'}
             </button>
@@ -305,9 +297,6 @@ export function NewDirection({ workspace, runs, initialDirection, busy, onStarte
           {busy && queued === null && (
             <p className={s.hint}>{busy} - this one waits in the queue and starts when one ends.</p>
           )}
-          <p className={s.hint}>
-            You confirm each new linkage and every data request; features at L1/L2 run on their own.
-          </p>
         </section>
       </div>
       {asking && earlier && (
@@ -340,14 +329,126 @@ export function NewDirection({ workspace, runs, initialDirection, busy, onStarte
   )
 }
 
+/** Draw the run from reviewed cases, typed in by id - comma separated, as they are
+ *  listed when sent on. Each id is matched as it is typed; the matched cases' patterns
+ *  become the run's themes, and their area's other cases are held out of it. */
+function CasePicker({ cases, chosen, setChosen }: {
+  cases: WikiCase[]; chosen: string[]; setChosen: (ids: string[]) => void
+}) {
+  const [text, setText] = useState(chosen.join(', '))
+  if (!cases.length) return null
+  const byId = new Map(cases.map((c) => [c.case_id.toLowerCase(), c]))
+  const typed = [...new Set(text.split(/[,;\s]+/).map((x) => x.trim()).filter(Boolean))]
+  const rows = typed.map((id) => {
+    const hit = byId.get(id.toLowerCase())
+    const near = hit ? [] : cases.filter((c) => c.case_id.toLowerCase().includes(id.toLowerCase())).slice(0, 4)
+    return { id, hit, near }
+  })
+  const matched = rows.flatMap((r) => (r.hit ? [r.hit] : []))
+  const areas = [...new Set(matched.map((c) => c.area))]
+  const update = (value: string) => {
+    setText(value)
+    const ids = [...new Set(value.split(/[,;\s]+/).map((x) => byId.get(x.trim().toLowerCase())?.case_id)
+      .filter((x): x is string => !!x))]
+    setChosen(ids)
+  }
+  const take = (typedId: string, caseId: string) =>
+    update(typed.map((x) => (x === typedId ? caseId : x)).join(', '))
+  return (
+    <div className={s.cases}>
+      <div className={s.casesHead}>
+        <span>Or draw it from reviewed cases</span>
+        <span className={s.caseCount}>{cases.length} case{cases.length === 1 ? '' : 's'} with patterns in the wiki</span>
+      </div>
+      <textarea className={s.caseInput} rows={2} value={text} onChange={(e) => update(e.target.value)}
+                placeholder="Case ids, comma separated - e.g. SIM-0001, SIM-0004" />
+      {rows.length > 0 && (
+        <div className={s.caseList}>
+          {rows.map(({ id, hit, near }) => hit ? (
+            <div key={id} className={`${s.case} ${s.caseOn}`}>
+              <span className={s.caseMark}>✓</span>
+              <span className={s.caseText}>
+                <span className={s.caseTitle}><code>{hit.case_id}</code> {hit.title}
+                  <span className={s.caseArea}>{hit.area}</span></span>
+                <span className={s.casePatterns}>{hit.patterns.join(' · ')}</span>
+              </span>
+            </div>
+          ) : (
+            <div key={id} className={`${s.case} ${s.caseMiss}`}>
+              <span className={s.caseMark}>✕</span>
+              <span className={s.caseText}>
+                <span className={s.caseTitle}><code>{id}</code> {near.length ? 'not a case id - did you mean' : 'no reviewed case with this id'}
+                  {near.map((c) => (
+                    <button key={c.case_id} className={s.caseNear} onClick={() => take(id, c.case_id)}
+                            title={`${c.title} · ${c.area}`}>{c.case_id}</button>
+                  ))}</span>
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+      {areas.length > 1 && (
+        <div className={s.caseWarn}>These cases are in {areas.length} areas ({areas.join(', ')}): a run is
+          drawn from one area's cases - keep the ones of one.</div>
+      )}
+      {matched.length > 0 && areas.length === 1 && (
+        <div className={s.hint}>
+          {matched.length} of {rows.length} matched in <b>{areas[0]}</b>. Each round draws one of
+          their {matched.reduce((n, c) => n + c.patterns.length, 0)} patterns; the area's other cases
+          are held out of the run. Words above, if any, ride along as a note.
+        </div>
+      )}
+    </div>
+  )
+}
+
 const ordinal = (n: number) => `${n}${n % 10 === 1 && n % 100 !== 11 ? 'st'
   : n % 10 === 2 && n % 100 !== 12 ? 'nd' : n % 10 === 3 && n % 100 !== 13 ? 'rd' : 'th'}`
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
     <div className={s.field}>
-      <div className={s.fieldLabel}>{label}{hint && <span className={s.fieldHint}>{hint}</span>}</div>
+      <div className={s.fieldLabel} title={hint}>{label}</div>
       {children}
+    </div>
+  )
+}
+
+/** The gates of a run from before it chose its metrics: Gini, and capture if set. */
+const legacyGates = (p: Params): Record<string, number> => ({
+  adj_gini: p.min_gini_gain ?? 0,
+  ...(p.min_capture_gain != null ? { capture: p.min_capture_gain } : {}),
+})
+
+/** The metrics a feature is screened on - any registered one of the model's task -
+ *  each with the gain it must clear. */
+function ScreenMetrics({ choices, value, onChange }: {
+  choices: ScreenMetricChoice[]; value: Record<string, number>; onChange: (v: Record<string, number>) => void
+}) {
+  const flip = (name: string) => {
+    const next = { ...value }
+    if (name in next) delete next[name]
+    else next[name] = 0
+    if (Object.keys(next).length) onChange(next)
+  }
+  return (
+    <div className={s.metrics}>
+      <div className={s.metricChips}>
+        {choices.map((c) => (
+          <label key={c.name} className={`${s.metricChip} ${c.name in value ? s.metricOn : ''}`}
+                 title={[c.help, c.source !== 'built-in' ? `from ${c.source}` : ''].filter(Boolean).join(' · ')}>
+            <input type="checkbox" checked={c.name in value} onChange={() => flip(c.name)} />
+            {c.label}<span className={s.metricWay}>{c.higher_is_better ? '↑' : '↓'}</span>
+          </label>
+        ))}
+      </div>
+      {choices.filter((c) => c.name in value).map((c) => (
+        <div key={c.name} className={s.metricGate}>
+          <span>{c.label} {c.higher_is_better ? 'gain' : 'fall'} above</span>
+          <input type="number" step={0.001} value={value[c.name]}
+                 onChange={(e) => onChange({ ...value, [c.name]: Number(e.target.value) || 0 })} />
+        </div>
+      ))}
     </div>
   )
 }

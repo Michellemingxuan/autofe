@@ -45,8 +45,9 @@ def fingerprint(features: list, matrices: Dict[str, np.ndarray], targets: Dict[s
                 weights: Dict[str, Optional[np.ndarray]], column_index: Dict[str, int],
                 params: Dict[str, Any], cfg: Any) -> str:
     """A key for the base model: equal exactly when it would come out the same."""
-    import xgboost
+    from validation.plugins import family_for
 
+    fam = family_for(cfg)
     h = hashlib.sha256()
     tuning = cfg.model.tuning
     settings = {
@@ -54,8 +55,13 @@ def fingerprint(features: list, matrices: Dict[str, np.ndarray], targets: Dict[s
         "num_boost_round": cfg.model.num_boost_round,
         "early_stopping_rounds": cfg.model.early_stopping_rounds,
         "tuning": asdict(tuning) if tuning.enabled else None,
-        "seed": cfg.run.seed, "xgboost": xgboost.__version__,
+        "seed": cfg.run.seed,
     }
+    if fam.name == "xgboost":                 # the key kept bases were saved under
+        settings["xgboost"] = fam.version().split()[-1]
+    else:
+        settings["family"] = fam.version()
+        settings["treatment"] = cfg.data.treatment
     h.update(json.dumps(settings, sort_keys=True, default=str).encode())
     for split in sorted(matrices):
         h.update(f"|{split}|{matrices[split].shape[0]}|".encode())
@@ -84,10 +90,10 @@ def load(cache_dir: str, key: str, model_dir: Optional[str]) -> Optional[tuple[A
     except Exception as error:  # noqa: BLE001 - a broken entry is retrained, not fatal
         logger.warning("base cache %s unreadable (%s); training base again", key, error)
         return None
-    model = entry / "base.json"
-    if model.exists():
+    model = next(iter(sorted(entry.glob("base.*"))), None)
+    if model is not None:
         if model_dir:
-            target = Path(model_dir) / "base.json"
+            target = Path(model_dir) / model.name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(model, target)
             result.model_path = str(target)
@@ -102,7 +108,7 @@ def save(cache_dir: str, key: str, result: Any, trained_with: Dict[str, Any]) ->
     entry = _entry(cache_dir, key)
     entry.mkdir(parents=True, exist_ok=True)
     if result.model_path and Path(result.model_path).exists():
-        shutil.copyfile(result.model_path, entry / "base.json")
+        shutil.copyfile(result.model_path, entry / f"base{Path(result.model_path).suffix}")
     with open(entry / "result.pkl", "wb") as fh:
         pickle.dump((result, trained_with), fh)
     result.cache_entry = str(entry)

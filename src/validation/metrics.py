@@ -13,6 +13,8 @@ from typing import Dict, Sequence
 import numpy as np
 import pandas as pd
 
+from validation.plugins import metric
+
 MISSING_SENTINEL = -9999
 
 
@@ -21,6 +23,11 @@ MISSING_SENTINEL = -9999
 # --------------------------------------------------------------------------- #
 def cal_acc_worker(dsn: pd.DataFrame, y_pred: str, y_act: str) -> float:
     return ((dsn[y_pred] - dsn[y_act]).abs().sum() / dsn[y_act].abs().sum())
+
+
+@metric("accuracy", label="Accuracy", help="1 - the mean relative error across score deciles")
+def _accuracy(df: pd.DataFrame, true_var: str, pred_var: str) -> float:
+    return calc_accuracy(df, true_var, pred_var)
 
 
 def calc_accuracy(df: pd.DataFrame, true_var: str, pred_var: str, k: int = 10) -> float:
@@ -45,7 +52,36 @@ def calc_accuracy(df: pd.DataFrame, true_var: str, pred_var: str, k: int = 10) -
     return (1 - cal_acc_worker(z, pred_var, true_var))
 
 
+# Errors of an amount: for a regression (a balance, a ugboost model's target).
+def _scored(df: pd.DataFrame, true_var: str, pred_var: str) -> pd.DataFrame:
+    df = df[[true_var, pred_var]].dropna()
+    return df[df[true_var] != MISSING_SENTINEL]
+
+
+@metric("rmse", label="RMSE", help="Root mean squared error - lower is better",
+        higher_is_better=False, tasks=("regression",))
+def _rmse(df: pd.DataFrame, true_var: str, pred_var: str) -> float:
+    d = _scored(df, true_var, pred_var)
+    return float(np.sqrt(((d[true_var] - d[pred_var]) ** 2).mean())) if len(d) else float("nan")
+
+
+@metric("mae", label="MAE", help="Mean absolute error - lower is better",
+        higher_is_better=False, tasks=("regression",))
+def _mae(df: pd.DataFrame, true_var: str, pred_var: str) -> float:
+    d = _scored(df, true_var, pred_var)
+    return float((d[true_var] - d[pred_var]).abs().mean()) if len(d) else float("nan")
+
+
+@metric("r2", label="R²", help="Share of the target's variance the model explains",
+        tasks=("regression",))
+def _r2(df: pd.DataFrame, true_var: str, pred_var: str) -> float:
+    d = _scored(df, true_var, pred_var)
+    total = ((d[true_var] - d[true_var].mean()) ** 2).sum()
+    return float(1 - ((d[true_var] - d[pred_var]) ** 2).sum() / total) if total else float("nan")
+
+
 # Adjusted GINI --> we take every sample, rather than taking decile.
+@metric("adj_gini", label="Gini", help="Adjusted Gini: the model's Gini over the best possible")
 def calc_adj_gini(df: pd.DataFrame, true_var: str, pred_var: str) -> float:
     """
     This funciton returns the Enhanced Gini of model predicitons
