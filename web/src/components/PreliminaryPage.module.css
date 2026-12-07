@@ -86,3 +86,33 @@
 .tipValue { font-variant-numeric: tabular-nums; color: var(--j-ink); font-weight: 600; }
 .textBtn { border: 1px solid var(--j-border); background: var(--j-surface); border-radius: 6px; padding: 2px 8px; font-size: var(--j-fs-meta); color: var(--j-ink-3); width: auto !important; height: 24px; }
 .textBtn:hover:not(:disabled) { color: var(--j-ink); }
+.binInput { width: 64px; border: 1px solid var(--j-border-strong); border-radius: var(--j-radius-ctl); padding: 4px 7px; background: var(--j-surface); color: var(--j-ink); font-variant-numeric: tabular-nums; }
+.pickTable { max-height: 300px; overflow: auto; border: 1px solid var(--j-border); border-radius: 8px; }
+.pickTable table { border-collapse: collapse; width: 100%; font-size: var(--j-fs-sm); }
+.pickTable th { position: sticky; top: 0; z-index: 1; background: var(--j-surface); text-align: left; font-weight: 600; color: var(--j-ink-3); padding: 6px 8px; border-bottom: 1px solid var(--j-border); white-space: nowrap; }
+.pickTable td { padding: 6px 8px; border-bottom: 1px solid var(--j-border); vertical-align: top; }
+.pickTable tbody tr { cursor: pointer; }
+.pickTable tbody tr:hover { background: var(--j-chip); }
+.pickTable tbody tr:last-child td { border-bottom: none; }
+.pickOn { background: var(--j-accent-soft); }
+.pickBox { width: 28px; }
+.pickName { display: flex; flex-direction: column; gap: 1px; min-width: 260px; max-width: 520px; }
+.pickName code { color: var(--j-ink); }
+.pickDesc { color: var(--j-ink-3); font-size: var(--j-fs-meta); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pickDir { color: var(--j-ink-mute); font-size: var(--j-fs-meta); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.up { color: var(--j-good-ink); }
+.down { color: var(--j-danger); }
+.dim { color: var(--j-ink-mute); }
+.pickTable th.num, .pickTable td.num { text-align: right; }
+.titleMeta { margin-left: 10px; font-weight: 400; font-size: var(--j-fs-sm); color: var(--j-ink-4); }
+.tableTools { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.statsScroll { max-height: 420px; overflow: auto; border: 1px solid var(--j-border); border-radius: 8px; }
+.statsScroll .table th { position: sticky; top: 0; z-index: 1; background: var(--j-surface); }
+.pickable { cursor: pointer; }
+.pickable:hover { background: var(--j-chip); }
+.seriesTd { width: 40%; min-width: 260px; max-width: 0; }
+.seriesCell { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.seriesCell .tag { align-self: flex-start; margin-left: 0; }
+.sortBtn { border: none; background: none; padding: 0; font: inherit; color: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.sortBtn:hover { color: var(--j-ink); }
+.sorted { color: var(--j-accent-deep); }

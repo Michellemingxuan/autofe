@@ -5,7 +5,7 @@ import { pct, signed } from './EvalPanel'
 import s from './PreliminaryPage.module.css'
 
 const BINS = [7, 14, 30, 60, 90]
-const WINDOWS = [90, 180, 365, 730]
+const WINDOWS = [30, 90, 120, 180, 365]
 // The series' colours: the feature first, then each comparison added.
 const COLOURS = ['#2563eb', '#d97706', '#7c3aed', '#059669', '#db2777', '#0891b2']
 
@@ -40,10 +40,9 @@ function useKept<T>(key: string, initial: T): [T, (v: T | ((old: T) => T)) => vo
 export function PreliminaryPage() {
   const [pool] = usePolled(api.features, [], 10000)
   const [plugins] = usePolled(api.plugins, [], 60000)
-  const [picked, setPicked] = useKept<string[]>('picked', [])
   const [query, setQuery] = useKept('query', '')
   const [bin, setBin] = useKept('bin', 30)
-  const [reach, setReach] = useKept('reach', 365)
+  const [reach, setReach] = useKept('reach', 120)
   const [asked, setAsked] = useKept<string[]>('asked', [])     // the features of the result shown
   const [compare, setCompare] = useKept<string[] | null>('compare', null)   // null: the config's
   const [seed, setSeed] = useKept('seed', 0)                     // which non-cases are drawn
@@ -68,12 +67,25 @@ export function PreliminaryPage() {
   }, [bin, reach])  // eslint-disable-line
 
   const features = pool ?? []
-  const q = query.trim().toLowerCase()
-  const listed = features.filter((f) => !q || `${f.name} ${f.direction} ${f.description}`.toLowerCase().includes(q))
-  const toggle = (key: string) =>
-    setPicked(picked.includes(key) ? picked.filter((k) => k !== key) : [...picked, key])
   const stats = plugins?.statistics ?? []
-  const changed = picked.join() !== asked.join()
+  // Every feature of the pool, from the start - and those that reach it later, on asking.
+  const fresh = features.filter((f) => !asked.includes(f.key)).map((f) => f.key)
+  useEffect(() => {
+    if (!data && !busy && !error && features.length) load(features.map((f) => f.key))
+  }, [features.length])  // eslint-disable-line
+  // The features the curves draw, ticked in the table: at first the one that separates best.
+  const [selected, setSelected] = useKept<string[]>('selected', [])
+  useEffect(() => {
+    if (!data) return
+    const columns = data.features.map((f) => f.column)
+    const kept = selected.filter((c) => columns.includes(c))
+    if (kept.length) return kept.length !== selected.length ? setSelected(kept) : undefined
+    const best = [...columns].sort((a, b) =>
+      (num(data.stats[b]?.separation) ?? -1) - (num(data.stats[a]?.separation) ?? -1))[0]
+    setSelected(best ? [best] : [])
+  }, [data])  // eslint-disable-line
+  const descriptions = Object.fromEntries((data?.features ?? []).map((f) =>
+    [f.column, features.find((p) => p.key === f.key)?.description ?? '']))
 
   return (
     <div className={s.page}>
@@ -84,56 +96,33 @@ export function PreliminaryPage() {
         </div>
         <div className={s.controls}>
           <label>Bin
-            <select value={bin} onChange={(e) => setBin(Number(e.target.value))}>
-              {BINS.map((b) => <option key={b} value={b}>{b} days</option>)}
-            </select>
+            <BinInput value={bin} most={reach} onChange={setBin} />
+            days
           </label>
           <label>Window
-            <select value={reach} onChange={(e) => setReach(Number(e.target.value))}>
+            <select value={reach} onChange={(e) => {
+              const w = Number(e.target.value)
+              if (bin > w) setBin(w)              // a bin no longer than the window
+              setReach(w)
+            }}>
               {WINDOWS.map((w) => <option key={w} value={w}>{w} days</option>)}
             </select>
           </label>
         </div>
       </header>
       <div className={s.body}>
-        <section className={s.card}>
-          <div className={s.cardHead}>
-            <span className={s.cardTitle}>Features</span>
-            <span className={s.meta}>{picked.length} of {features.length} picked · computed on the cases once,
-              kept until the feature's code or the cases' files change</span>
-          </div>
-          {!features.length ? (
-            <div className={s.empty}>No verified feature yet - run a direction first.</div>
-          ) : (
-            <>
-              <input className={s.search} placeholder="Filter by name, direction or description"
-                     value={query} onChange={(e) => setQuery(e.target.value)} />
-              <div className={s.pickList}>
-                {listed.map((f) => (
-                  <label key={f.key} className={s.pick}>
-                    <input type="checkbox" checked={picked.includes(f.key)} onChange={() => toggle(f.key)} />
-                    <code>{f.name}</code>
-                    <span className={s.pickMeta}>{f.direction}</span>
-                  </label>
-                ))}
-                {!listed.length && <div className={s.meta}>No feature matches.</div>}
-              </div>
-              <div className={s.pickActions}>
-                <button className="btn primary" disabled={!picked.length || busy || (!changed && !!data)}
-                        onClick={() => load(picked)}>
-                  {busy ? 'Computing on the cases…' : `Analyse ${picked.length || ''} feature${picked.length === 1 ? '' : 's'}`}
-                </button>
-                {picked.length > 0 && <button className="btn" onClick={() => setPicked([])}>Clear</button>}
-              </div>
-            </>
-          )}
-        </section>
+        {!features.length && <div className={s.empty}>No verified feature yet - run a direction first.</div>}
+        {features.length > 0 && !data && busy && (
+          <div className={s.empty}>Computing {features.length} features on the cases… kept once computed.</div>
+        )}
         {error && <div className={s.error}>{error}</div>}
         {data && (
           <>
             {data.notes.map((n) => <div key={n} className={s.note}>{n}</div>)}
-            <StatsTable data={data} stats={stats} />
-            <Curves data={data} busy={busy} onCompare={(cmp) => load(asked, cmp)}
+            <StatsTable data={data} stats={stats} descriptions={descriptions} query={query} setQuery={setQuery}
+                        selected={selected} setSelected={setSelected} busy={busy}
+                        fresh={fresh.length} onFresh={() => load([...asked, ...fresh])} />
+            <Curves data={data} busy={busy} selected={selected} onCompare={(cmp) => load(asked, cmp)}
                     onResample={() => { const draw = seed + 1; setSeed(draw); load(asked, compare, draw) }} />
           </>
         )}
@@ -142,20 +131,78 @@ export function PreliminaryPage() {
   )
 }
 
+/** Days per bin, typed - applied on Enter or leaving the box, between 1 and the
+ *  window; the usual ones offered as suggestions. */
+function BinInput({ value, most, onChange }: { value: number; most: number; onChange: (v: number) => void }) {
+  const [draft, setDraft] = useState(String(value))
+  useEffect(() => setDraft(String(value)), [value])
+  const apply = () => {
+    const n = Math.round(Number(draft))
+    if (!Number.isFinite(n) || n < 1) return setDraft(String(value))
+    const v = Math.min(n, most)
+    setDraft(String(v))
+    if (v !== value) onChange(v)
+  }
+  return (
+    <>
+      <input className={s.binInput} type="number" min={1} max={most} value={draft} list="prelim-bins"
+             onChange={(e) => setDraft(e.target.value)} onBlur={apply}
+             onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
+      <datalist id="prelim-bins">
+        {BINS.filter((b) => b <= most).map((b) => <option key={b} value={b} />)}
+      </datalist>
+    </>
+  )
+}
+
 const num = (v: number | string | null | undefined) => (typeof v === 'number' ? v : null)
 const REACT_TIP = 'The threshold that separates the groups best, on the side the separation found - '
   + 'where the share of positives past it most exceeds the share of negatives. The share of each '
   + 'group past it is how many of its cases the feature reacts for.'
 
-function StatsTable({ data, stats }: { data: Preliminary; stats: PluginEntry[] }) {
-  const series = [...data.features.map((f) => f.column), ...data.compare]
+function StatsTable({ data, stats, descriptions, query, setQuery, selected, setSelected, busy, fresh, onFresh }: {
+  data: Preliminary; stats: PluginEntry[]; descriptions: Record<string, string>
+  query: string; setQuery: (q: string) => void
+  selected: string[]; setSelected: (s: string[]) => void
+  busy: boolean; fresh: number; onFresh: () => void
+}) {
+  const q = query.trim().toLowerCase()
+  // Sorted by a column - the name, a statistic, the reacting shares, missing; compared
+  // columns stay below the features.
+  const [sort, setSort] = useKept<{ key: string; desc: boolean }>('sort', { key: 'separation', desc: true })
+  const value = (c: string): number | string => {
+    if (sort.key === 'name') return c
+    const v = num(data.stats[c]?.[sort.key])
+    return v == null || !Number.isFinite(v) ? -Infinity : v
+  }
+  const features = data.features.map((f) => f.column)
+    .filter((c) => !q || `${c} ${descriptions[c] ?? ''}`.toLowerCase().includes(q))
+    .sort((a, b) => {
+      const x = value(a), y = value(b)
+      const order = x < y ? -1 : x > y ? 1 : 0
+      return sort.desc ? -order : order
+    })
+  // A plain function, not a component: a component made inside the render would be a
+  // new one on every refresh, and the header would be rebuilt under the pointer.
+  const sortHead = (k: string, label: string, hint?: string, right = true) => (
+    <th key={k} className={right ? s.num : ''} title={hint}>
+      <button className={`${s.sortBtn} ${sort.key === k ? s.sorted : ''}`}
+              onClick={() => setSort({ key: k, desc: sort.key === k ? !sort.desc : k !== 'name' })}>
+        {label}{sort.key === k ? (sort.desc ? ' ↓' : ' ↑') : ''}
+      </button>
+    </th>
+  )
+  const series = [...features, ...data.compare]
+  const all = features.length > 0 && features.every((c) => selected.includes(c))
+  const some = features.some((c) => selected.includes(c))
+  const tick = (c: string) => setSelected(selected.includes(c) ? selected.filter((x) => x !== c) : [...selected, c])
   // The two reaction shares follow the separation; at the end when no separation is shown.
   const at = stats.findIndex((x) => x.name === 'separation')
   const split = at < 0 ? stats.length : at + 1
   const reactHeads = (
     <>
-      <th className={s.num} title={REACT_TIP}>Positives reacting</th>
-      <th className={s.num} title={REACT_TIP}>Negatives reacting</th>
+      {sortHead('react_pos', 'Positives reacting', REACT_TIP)}
+      {sortHead('react_neg', 'Negatives reacting', REACT_TIP)}
     </>
   )
   const reactCells = (row: Record<string, number | string | null>) => {
@@ -171,34 +218,61 @@ function StatsTable({ data, stats }: { data: Preliminary; stats: PluginEntry[] }
   return (
     <section className={s.card}>
       <div className={s.cardHead}>
-        <span className={s.cardTitle}>Positive vs negative</span>
-        <span className={s.meta}>each case and non-case at its last row · reacting: past the threshold that separates the groups best · {stats.length} statistics
+        <span className={s.cardTitle}>Positive vs negative
+          <span className={s.titleMeta}>{data.groups.positive} cases · {data.groups.negative} non-cases</span></span>
+        <span className={s.meta}>tick features to draw them below · each case and non-case at its last row · reacting: past the threshold that separates the groups best · {stats.length} statistics
           {stats.some((x) => x.source !== 'built-in') ? ' · some from the use case\'s plugins' : ''}</span>
       </div>
+      <div className={s.tableTools}>
+        <input className={s.search} placeholder="Filter by name or description"
+               value={query} onChange={(e) => setQuery(e.target.value)} />
+        <span className={s.meta}>{selected.length} of {data.features.length} drawn</span>
+        {fresh > 0 && (
+          <button className={s.textBtn} disabled={busy} onClick={onFresh}>
+            {busy ? 'Computing…' : `Add ${fresh} new feature${fresh === 1 ? '' : 's'}`}</button>
+        )}
+      </div>
+      <div className={s.statsScroll}>
       <table className={s.table}>
         <thead>
           <tr>
-            <th>Series</th>
-            <th className={s.num}>n pos / neg</th>
+            <th className={s.pickBox}>
+              <input type="checkbox" checked={all} title={all ? 'Draw none of these' : 'Draw every one shown'}
+                     ref={(el) => { if (el) el.indeterminate = some && !all }}
+                     onChange={() => setSelected(all ? selected.filter((c) => !features.includes(c))
+                                                     : [...new Set([...selected, ...features])])} />
+            </th>
+            {sortHead('name', 'Series', undefined, false)}
             {stats.map((st, i) => (
               <Fragment key={st.name}>
-                <th className={s.num}
-                    title={[st.help, st.source !== 'built-in' ? `from ${st.source}` : ''].filter(Boolean).join(' · ')}>
-                  {st.label}</th>
+                {sortHead(st.name, st.label,
+                          [st.help, st.source !== 'built-in' ? `from ${st.source}` : ''].filter(Boolean).join(' · '))}
                 {i + 1 === split && reactHeads}
               </Fragment>
             ))}
             {split === 0 && reactHeads}
-            <th className={s.num}>Missing pos / neg</th>
+            {sortHead('missing_pos', 'Missing pos / neg', "Sorted by the cases' share missing")}
           </tr>
         </thead>
         <tbody>
           {series.map((name) => {
             const row = data.stats[name] ?? {}
             return (
-              <tr key={name}>
-                <td><code>{name}</code>{data.compare.includes(name) && <span className={s.tag}>score</span>}</td>
-                <td className={s.num}>{num(row.n_pos) ?? '–'} / {num(row.n_neg) ?? '–'}</td>
+              <tr key={name} className={`${selected.includes(name) ? s.pickOn : ''} ${
+                    data.compare.includes(name) ? '' : s.pickable}`}
+                  onClick={() => !data.compare.includes(name) && tick(name)}>
+                <td className={s.pickBox}>
+                  {!data.compare.includes(name) && (
+                    <input type="checkbox" checked={selected.includes(name)} onChange={() => tick(name)}
+                           onClick={(e) => e.stopPropagation()} />
+                  )}
+                </td>
+                <td className={s.seriesTd}>
+                  <div className={s.seriesCell}>
+                    <code>{name}</code>{data.compare.includes(name) && <span className={s.tag}>compared</span>}
+                    {descriptions[name] && <span className={s.pickDesc} title={descriptions[name]}>{descriptions[name]}</span>}
+                  </div>
+                </td>
                 {stats.map((st, i) => (
                   <Fragment key={st.name}>
                     <td className={s.num}>{fmt(num(row[st.name]), st.format)}</td>
@@ -212,6 +286,7 @@ function StatsTable({ data, stats }: { data: Preliminary; stats: PluginEntry[] }
           })}
         </tbody>
       </table>
+      </div>
     </section>
   )
 }
@@ -219,10 +294,12 @@ function StatsTable({ data, stats }: { data: Preliminary; stats: PluginEntry[] }
 type Point = { days: number; y: number | null; lo: number | null; hi: number | null }
 type Line = { name: string; colour: string; pts: Point[] }
 
-function Curves({ data, busy, onCompare, onResample }: {
-  data: Preliminary; busy: boolean; onCompare: (compare: string[]) => void; onResample: () => void
+function Curves({ data, busy, selected, onCompare, onResample }: {
+  data: Preliminary; busy: boolean; selected: string[]
+  onCompare: (compare: string[]) => void; onResample: () => void
 }) {
-  const columns = data.features.map((f) => f.column)
+  // The features ticked in the table, in the table's order, then the compared columns.
+  const columns = data.features.map((f) => f.column).filter((c) => selected.includes(c))
   const all = [...columns, ...data.compare]
   // A series keeps its colour as others are shown or hidden.
   const colourOf = (name: string) => COLOURS[Math.max(0, all.indexOf(name)) % COLOURS.length]
@@ -365,7 +442,7 @@ function Chart({ window, lines, domain, zero, empty }: {
 }) {
   const [hover, setHover] = useState<number | null>(null)
   if (empty || !lines.some((l) => l.pts.some((p) => p.y != null))) {
-    return <div className={s.empty}>{empty ? 'Pick a series to show.' : 'No values here.'}</div>
+    return <div className={s.empty}>{empty ? 'Tick features in the table above to draw them.' : 'No values here.'}</div>
   }
   const [y0, y1] = domain
   const span = y1 - y0 || 1
