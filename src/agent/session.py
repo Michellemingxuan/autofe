@@ -95,8 +95,12 @@ class RunParams:
     ideas_per_round: int | None = None     # ideas asked for at a time
     cases: list[str] | None = None         # wiki case ids of one area: their patterns direct the run
     # The screen's main metrics, each with the gain it must clear (an error's gain
-    # is its fall); None: agent.screen_metrics, or Gini and capture by the two above.
+    # is its fall); None: agent.screen_metrics, else the model family's (ugboost: the
+    # aida ones), else Gini and capture by the two above.
     screen_metrics: dict[str, float] | None = None
+    # The most complex a feature may be (agent.complexity levels); None:
+    # agent.max_complexity, and "complex" is no limit.
+    max_complexity: str | None = None
 
     def resolve(self, ws: Workspace) -> "RunParams":
         agent = ws.cfg.agent
@@ -117,20 +121,27 @@ class RunParams:
         sources = list(self.sources) if self.sources is not None else known
         capture = self.min_capture_gain if self.min_capture_gain is not None \
             else agent.min_capture_gain
-        chosen = self.screen_metrics if self.screen_metrics is not None else agent.screen_metrics
-        if chosen is None:
-            chosen = {"adj_gini": float(agent.min_gini_gain if self.min_gini_gain is None
-                                        else self.min_gini_gain),
-                      **({} if capture is None else {"capture": float(capture)})}
         from validation import plugins
         from validation.config import PROJECT_ROOT
 
         plugins.load(ws.cfg.plugins, PROJECT_ROOT)
-        measurable = {*plugins.metrics_for(ws.cfg.model.task), "capture"}
+        chosen = self.screen_metrics if self.screen_metrics is not None else agent.screen_metrics
+        if chosen is None:
+            chosen = plugins.screen_metrics(ws.cfg)   # else the family's (ugboost: aida)
+        if chosen is None:
+            chosen = {"adj_gini": float(agent.min_gini_gain if self.min_gini_gain is None
+                                        else self.min_gini_gain),
+                      **({} if capture is None else {"capture": float(capture)})}
+        measurable = {*plugins.metrics_for(ws.cfg.model.task, ws.cfg.model.family), "capture"}
         unknown = sorted(set(chosen) - measurable)
         if unknown or not chosen:
             raise ValueError(f"screen metrics {unknown or 'none chosen'}: choose from "
                              f"{sorted(measurable)}")
+        from agent.complexity import LEVELS as COMPLEXITY
+
+        cap = self.max_complexity or agent.max_complexity or "complex"
+        if cap not in COMPLEXITY:
+            raise ValueError(f"max_complexity must be one of {list(COMPLEXITY)}, got {cap!r}")
         cases = None
         if self.cases:
             from agent import wiki
@@ -147,7 +158,8 @@ class RunParams:
             levels=[lv for lv in LEVELS if lv in levels],
             sources=[s for s in sources if s in known],
             ideas_per_round=max(3, int(self.ideas_per_round or agent.ideas_per_round)),
-            cases=cases, screen_metrics={k: float(v) for k, v in chosen.items()})
+            cases=cases, screen_metrics={k: float(v) for k, v in chosen.items()},
+            max_complexity=cap)
 
 
 
@@ -172,7 +184,7 @@ def screen_metric_choices(ws: Workspace) -> list[dict[str, Any]]:
     out = [{"name": n, "label": metric_label(ws, n), "help": plugins.METRICS[n].help,
             "higher_is_better": plugins.METRICS[n].higher_is_better,
             "source": plugins.METRICS[n].source}
-           for n in sorted(plugins.metrics_for(ws.cfg.model.task), key=lambda n: n != "adj_gini")]
+           for n in sorted(plugins.metrics_for(ws.cfg.model.task, ws.cfg.model.family), key=lambda n: n != "adj_gini")]
     out.insert(1 if out and out[0]["name"] == "adj_gini" else 0,
                {"name": "capture", "label": metric_label(ws, "capture"),
                 "help": "The share of the target in the top scores", "higher_is_better": True,
@@ -435,7 +447,8 @@ class Session:
                           "min_gini_gain": p.min_gini_gain,
                           "min_capture_gain": p.min_capture_gain,
                           "levels": p.levels, "sources": p.sources, "cases": p.cases,
-                          "screen_metrics": p.screen_metrics},
+                          "screen_metrics": p.screen_metrics,
+                          "max_complexity": p.max_complexity},
                   sources=[s.summary() for n, s in self.ws.sources().items()
                            if n in p.sources])
 

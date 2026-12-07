@@ -39,7 +39,7 @@ from agent._child import _schema, is_parts
 from agent.board import idea_for, idea_of, order_ideas, round_board, session_ideas  # noqa: F401 - idea_of, for callers
 from agent.aggregates import linkage_time_column
 from agent.checks import code_fingerprint, model_checks, nearest_meaning
-from agent.complexity import construction
+from agent.complexity import LEVELS as COMPLEXITY, construction, over as over_cap
 from agent.execution import check_code, check_loops
 from agent.memory import earlier_features, save_values, same_feature
 from agent.model_history import history_of
@@ -113,6 +113,15 @@ def screen_feature(session: Session, name: str, description: str, level: str,
     if (problem := check_code(code) or check_loops(code)):
         return {"ok": False, "error": f"{problem}. Nothing was spent."}
 
+    # The run's complexity cap, from the code alone: nothing runs for a feature above it.
+    complexity = _complexity(session, code, used, summarised)
+    cap = p.max_complexity or "complex"
+    if complexity and COMPLEXITY.index(complexity["level"]) > COMPLEXITY.index(cap):
+        return {"ok": False, "error": (
+            f"it is {complexity['level']} - this run takes features up to {cap} "
+            f"({', '.join(over_cap(complexity, cap))}). Simplify it: fewer operations, inputs, "
+            "windows or stacked aggregations. Nothing was spent.")}
+
     # C0 - seen before? The code and the meaning, before anything runs.
     seen, seen_note = _seen_before(session, name, description, code, differs)
     if seen:
@@ -135,7 +144,7 @@ def screen_feature(session: Session, name: str, description: str, level: str,
                                           "key", "description", "code") if k in session.aggregates[a]}
                             for a in summarised},
              # how the feature is constructed, from its code (agent.complexity)
-             "complexity": _complexity(session, code, used, summarised),
+             "complexity": complexity,
              "delta": None, "base_score": None, "candidate_score": None,
              "capture_gain": None, "gains": {}, "coverage": None, "verified": False, "reason": ""}
 
@@ -289,7 +298,7 @@ def _complexity(session: Session, code: str, used: list[str],
                 summarised: list[str]) -> dict[str, Any] | None:
     """The construction counts of a feature (agent.complexity). The columns it could
     read come from the data: base columns, each source's file, each aggregate's
-    output. Information only - a count that cannot be made is None, never a refusal."""
+    output. A count that cannot be made is None - never a refusal, even under a cap."""
     ws = session.ws
     try:
         columns, placing = list(ws.base_features), [ws.id_col]

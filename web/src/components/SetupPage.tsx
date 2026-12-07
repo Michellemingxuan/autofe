@@ -594,7 +594,7 @@ function EvaluationFields({ block, values, set, checks }: {
               </div>
             ) : (
               <div key={f.key} className={['yaml', 'checks'].includes(f.kind) ? s.evalWide : undefined}>
-                <TypedField field={f} value={values[f.key]} task={asText(values['model.task'])}
+                <TypedField field={f} value={values[f.key]} task={asText(values['model.task'])} family={asText(values['model.family'])}
                             onChange={(v) => set(f.key, v)} dirty={isDirty(f, values[f.key])} />
               </div>
             ))}

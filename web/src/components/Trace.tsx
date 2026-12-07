@@ -157,6 +157,11 @@ function StepCard({ step, job, open, onToggle, onDeleteIntent, l3 = false, reque
               <div className={s.resultMeta}>
                 {step.row.sources.length > 0 && <>sources: {step.row.sources.join(', ')} · </>}
                 {step.row.coverage != null && <>coverage {(step.row.coverage * 100).toFixed(0)}%</>}
+                {step.row.complexity && (
+                  <span title={`${step.row.complexity.operators} operations, ${step.row.complexity.inputs} inputs, `
+                    + `depth ${step.row.complexity.depth}, ${step.row.complexity.time_windows} time windows`}>
+                    {' · '}{step.row.complexity.level}</span>
+                )}
                 {!step.row.verified && step.row.reason && <> · {step.row.reason}</>}
               </div>
             </div>

@@ -157,6 +157,11 @@ BLOCKS: list[dict[str, Any]] = [
                                        "section": "Report", "help": "Test rows SHAP is computed on"},
          "verdict.min_gini_gain": {"label": "Min Gini gain", "kind": "number", "section": "Verdict",
                                    "help": "On test, against base, for a PASS"},
+         "verdict.metrics": {"label": "Verdict metrics", "kind": "yaml", "null_if_empty": True,
+                             "section": "Verdict",
+                             "help": "metric: the least gain on test for a PASS, one per line "
+                                     "(e.g. aida_accuracy: 0.0). Empty: the screen's metrics, "
+                                     "Gini's least gain being Min Gini gain"},
          "verdict.max_shap_rank_pct": {"label": "Max SHAP rank", "kind": "number",
                                        "section": "Verdict",
                                        "help": "Share of the ranking a feature must land within"},
@@ -313,6 +318,7 @@ def _metric_info() -> dict[str, dict[str, Any]]:
     from validation import plugins
 
     return {n: {"label": e.label, "help": e.help, "tasks": e.extra.get("tasks"),
+                "families": e.extra.get("families"),
                 "higher_is_better": e.higher_is_better, "source": e.source}
             for n, e in plugins.METRICS.items()}
 
@@ -384,7 +390,7 @@ def _coerce(meta: dict[str, Any], value: Any) -> Any:
         except yaml.YAMLError as error:
             raise ValueError(f"{meta['label']} is not valid YAML: {error}") from error
         if parsed is None:
-            return {}
+            return None if meta.get("null_if_empty") else {}
         if not isinstance(parsed, dict):
             raise ValueError(f"{meta['label']} must be a mapping (key: value lines)")
         return parsed

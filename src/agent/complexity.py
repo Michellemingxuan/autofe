@@ -30,6 +30,11 @@ Counts, after the AutoFE and symbolic-regression literature:
   ``rolling(N)``, an aggregate's ``window_days``, and a number compared with a
   value computed from ``as_of``.
 * ``lines`` - lines of build code, comments and blanks out.
+
+The counts group into three levels (``level``): simple, moderate, complex - the
+first whose limits a feature keeps. A run may cap the level (Discover's
+complexity constraint, RunParams.max_complexity): a feature above it is refused
+before it runs, with the counts that are over.
 """
 
 from __future__ import annotations
@@ -37,7 +42,37 @@ from __future__ import annotations
 import ast
 from typing import Any, Iterable
 
-__all__ = ["construction", "KINDS"]
+__all__ = ["construction", "KINDS", "LEVELS", "choices", "level", "over", "describe_levels"]
+
+# Each level's limits, inclusive; a feature over the moderate ones is complex.
+LIMITS = {"simple": {"depth": 1, "operators": 4, "inputs": 2, "time_windows": 1},
+          "moderate": {"depth": 1, "operators": 10, "inputs": 4, "time_windows": 2}}
+LEVELS = ("simple", "moderate", "complex")
+_WORDS = {"depth": "stacked aggregation", "operators": "operations", "inputs": "input columns",
+          "time_windows": "time windows"}
+
+
+def over(counts: dict[str, Any], cap: str) -> list[str]:
+    """The counts above a level's limits, in words ("depth 2 > 1") - none for complex."""
+    return [f"{k} {counts.get(k, 0)} > {most}" for k, most in LIMITS.get(cap, {}).items()
+            if counts.get(k, 0) > most]
+
+
+def level(counts: dict[str, Any]) -> str:
+    """The first level whose limits the counts keep."""
+    return next((lv for lv in LIMITS if not over(counts, lv)), "complex")
+
+
+def choices() -> list[dict[str, str]]:
+    """The levels as Discover offers them, each with its limits in words."""
+    return [{"level": lv, "limits": ", ".join(f"≤ {most} {_WORDS[k]}" for k, most in LIMITS[lv].items())
+             if lv in LIMITS else "no limit"} for lv in LEVELS]
+
+
+def describe_levels(cap: str) -> str:
+    """The limits of a level up to ``cap``, for the agent's prompt."""
+    return "; ".join(f"{lv}: " + ", ".join(f"at most {most} {_WORDS[k]}" for k, most in LIMITS[lv].items())
+                     for lv in LEVELS[:LEVELS.index(cap) + 1] if lv in LIMITS)
 
 KINDS = ("arithmetic", "logic", "conditional", "aggregation", "transform")
 
@@ -186,8 +221,9 @@ def construction(code: str, columns: Iterable[str] = (), sources: Iterable[str] 
         # row per id already, and grouping it again stacks nothing.
         stacked = groups and spec.get("period") not in _PER_ID
         depth = max(depth, 2 if stacked else 1)
-    return {"inputs": len(inputs), "input_columns": inputs,
-            "operators": sum(by_kind.values()), "by_kind": by_kind,
-            "aggregate_operators": agg_ops, "depth": depth,
-            "tables": len(set(sources)) + len(aggregates),
-            "time_windows": len(windows), "lines": _lines(code)}
+    counts = {"inputs": len(inputs), "input_columns": inputs,
+              "operators": sum(by_kind.values()), "by_kind": by_kind,
+              "aggregate_operators": agg_ops, "depth": depth,
+              "tables": len(set(sources)) + len(aggregates),
+              "time_windows": len(windows), "lines": _lines(code)}
+    return {**counts, "level": level(counts)}

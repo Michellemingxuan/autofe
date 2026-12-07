@@ -27,7 +27,7 @@ from agent.engines import MIN_ENGINES, engines
 from agent.model_history import history_of
 from agent.tools.ideas import LENSES, MIN_FOCUS, MIN_LENSES, ideas_in_round
 
-__all__ = ["round_ideas", "targets_left", "skills", "shot_list", "gates", "scopes", "scope_notes", "quota", "memory", "ideas", "current_data",
+__all__ = ["round_ideas", "targets_left", "skills", "shot_list", "gates", "complexity", "scopes", "scope_notes", "quota", "memory", "ideas", "current_data",
            "columns"]
 
 # Base features listed in the brief, at most - catalog(query) finds the rest.
@@ -161,6 +161,17 @@ def gates(session: Session) -> str:
     p = session.params
     return "; ".join(f"{metric_label(session.ws, name)} gain above {least:+.4f}"
                      for name, least in p.screen_metrics.items())
+
+
+def complexity(session: Session) -> str:
+    """The run's complexity cap, in words - empty when there is none."""
+    from agent.complexity import describe_levels
+
+    cap = session.params.max_complexity or "complex"
+    if cap == "complex":
+        return ""
+    return (f"\n* Feature complexity: up to {cap} - a feature above it is refused before it "
+            f"runs ({describe_levels(cap)}; depth 1 is one aggregation of events).")
 
 
 def scopes(ws: Any) -> str:

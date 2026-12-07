@@ -7,11 +7,16 @@ is never in a model, so it has no Gini gain and no SHAP rank to read.
 
     1. data quality      the column itself is unusable
     2. feature selection no signal, or signal the incumbents already carry
-    3. gini gain         it entered a model and the model got no better
+    3. metric gain       it entered a model and the model got no better - on each
+                         of the verdict's metrics (verdict.metrics: by default the
+                         screen's; Gini alone when the screen has none)
     4. shap rank         the model kept it but leans on it barely
 
 Then one batch-level call: if nothing cleared all four, the family is exhausted
 and the next move is a different batch, not a lower threshold.
+
+The rules are written out in docs/verdict_rules.md - change them here, update it
+in the same commit.
 """
 
 from __future__ import annotations
@@ -35,7 +40,7 @@ FAIL = "FAIL"
 NOT_REACHED = "not reached"      # an earlier gate already decided (enforce mode only)
 NOT_EVALUABLE = "not evaluable"  # the run did not produce what this gate needs
 
-GATES = ["data quality", "feature selection", "gini gain", "shap rank"]
+GATES = ["data quality", "feature selection", "metric gain", "shap rank"]
 
 
 @dataclass
@@ -64,21 +69,46 @@ class BatchVerdict:
 # --------------------------------------------------------------------------- #
 # Per-feature cascade
 # --------------------------------------------------------------------------- #
-def _gini_lookup(analysis: Optional[AnalysisResult], split: str) -> Dict[str, Dict[str, float]]:
-    """Per-feature Gini gain, from the leave-one-in variants when they were trained."""
+def _gain_column(name: str, split: str, cfg: Config) -> str:
+    """Where the comparison keeps a metric's gain over base on a split."""
+    if name == "adj_gini":
+        return f"gini_gain_{split}"
+    if name == "capture":
+        return f"capture_gain_top{cfg.discovery.capture_percent * 100:g}_{split}"
+    return f"{name}_gain_{split}"
+
+
+def _gain_lookup(analysis: Optional[AnalysisResult], cfg: Config,
+                 metrics: List[str]) -> Dict[str, Dict[str, Dict[str, float]]]:
+    """Per feature, per metric, its gain on the judged split and on valid - from the
+    leave-one-in variants when they were trained. A gain the run did not measure
+    is NaN."""
     if analysis is None or analysis.comparison.empty:
         return {}
     frame = analysis.comparison.set_index("variant")
-    out: Dict[str, Dict[str, float]] = {}
+    split = cfg.verdict.gini_split
+    out: Dict[str, Dict[str, Dict[str, float]]] = {}
     for variant in frame.index:
         if not str(variant).startswith("loi__"):
             continue
         feature = str(variant)[len("loi__"):]
         out[feature] = {
-            s: float(frame.loc[variant, f"gini_gain_{s}"])
-            for s in (split, "valid") if f"gini_gain_{s}" in frame.columns
-        }
+            name: {s: (float(frame.loc[variant, _gain_column(name, s, cfg)])
+                       if _gain_column(name, s, cfg) in frame.columns else float("nan"))
+                   for s in (split, "valid")}
+            for name in metrics}
     return out
+
+
+def _label(name: str) -> str:
+    from validation import plugins
+
+    if name == "adj_gini":
+        return "gini"
+    if name == "capture":
+        return "capture rate"
+    entry = plugins.METRICS.get(name)
+    return entry.label if entry else name
 
 
 def _shap_lookup(analysis: Optional[AnalysisResult], variant: str) -> pd.DataFrame:
@@ -116,7 +146,10 @@ def build_verdicts(
 
     stats = (fs.target_stats.set_index("feature")
              if fs is not None and not fs.target_stats.empty else pd.DataFrame())
-    gini = _gini_lookup(analysis, vc.gini_split)
+    from validation import plugins
+
+    judged = plugins.verdict_metrics(cfg)              # metric -> the least gain
+    gains_of = _gain_lookup(analysis, cfg, list(dict.fromkeys(["adj_gini", *judged])))
     own_model = vc.shap_variant == "leave_one_in"     # each feature in base + it
     shared = pd.DataFrame() if own_model else _shap_lookup(analysis, vc.shap_variant)
 
@@ -155,22 +188,29 @@ def build_verdicts(
                 reasons.append("not carried forward")
                 stopped = enforce
 
-        # --- gate 3: gini gain ---
+        # --- gate 3: a gain on each of the verdict's metrics ---
         if not stopped:
-            gains = gini.get(feature)
-            if not gains or np.isnan(gains.get(vc.gini_split, np.nan)):
-                row["gini gain"] = NOT_EVALUABLE
+            gains = gains_of.get(feature, {})
+            measured = {n: gains[n] for n in judged
+                        if n in gains and not np.isnan(gains[n][vc.gini_split])}
+            if not measured:
+                row["metric gain"] = NOT_EVALUABLE
             else:
-                primary = gains[vc.gini_split]
-                ok = primary >= vc.min_gini_gain
-                if ok and vc.require_valid_too and not np.isnan(gains.get("valid", np.nan)):
-                    ok = gains["valid"] >= vc.min_gini_gain
-                row["gini gain"] = PASS if ok else FAIL
-                if not ok:
-                    verdict, failed_at = FAIL, failed_at or "gini gain"
-                    reasons.append(f"gini gain {primary:+.4f} on {vc.gini_split}"
-                                   f" (valid {gains.get('valid', float('nan')):+.4f}),"
-                                   f" below {vc.min_gini_gain:+.4f}")
+                short = []
+                for name, least in judged.items():
+                    if name not in measured:
+                        continue                   # not measured: judged on the others
+                    g = measured[name]
+                    ok = g[vc.gini_split] >= least
+                    if ok and vc.require_valid_too and not np.isnan(g["valid"]):
+                        ok = g["valid"] >= least
+                    if not ok:
+                        short.append(f"{_label(name)} gain {g[vc.gini_split]:+.4f} on "
+                                     f"{vc.gini_split} (valid {g['valid']:+.4f}), below {least:+.4f}")
+                row["metric gain"] = FAIL if short else PASS
+                if short:
+                    verdict, failed_at = FAIL, failed_at or "metric gain"
+                    reasons.extend(short)
                     stopped = enforce
 
         # --- gate 4: shap rank ---
@@ -197,8 +237,10 @@ def build_verdicts(
             row[column] = (float(stats.loc[feature, column])
                            if len(stats) and feature in stats.index and column in stats.columns
                            else float("nan"))
-        gains = gini.get(feature, {})
-        row[f"gini_gain_{vc.gini_split}"] = gains.get(vc.gini_split, float("nan"))
+        gains = gains_of.get(feature, {})
+        for name in dict.fromkeys(["adj_gini", *judged]):
+            column = "gini_gain" if name == "adj_gini" else f"{name}_gain"
+            row[f"{column}_{vc.gini_split}"] = gains.get(name, {}).get(vc.gini_split, float("nan"))
         row["shap_rank_pct"] = (float(shap.loc[feature, "shap_rank_pct"])
                                 if len(shap) and feature in shap.index else float("nan"))
         rows.append(row)
@@ -208,7 +250,9 @@ def build_verdicts(
         return table
     order = ["feature", "verdict", "failed_at", *GATES, "n_gates_failed", "reason",
              "spearman_target", "spearman_redundancy_base",
-             f"gini_gain_{vc.gini_split}", "shap_rank_pct", "mrmr_score"]
+             f"gini_gain_{vc.gini_split}",
+             *[f"{n}_gain_{vc.gini_split}" for n in judged if n != "adj_gini"],
+             "shap_rank_pct", "mrmr_score"]
     table = table[[c for c in order if c in table.columns]]
     table["_rank"] = (table["verdict"] != PASS).astype(int)
     return (table.sort_values(["_rank", f"gini_gain_{vc.gini_split}"], ascending=[True, False])

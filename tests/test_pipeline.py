@@ -1,3 +1,4 @@
+import re
 """End-to-end checks. Skipped when XGBoost is not installed."""
 
 import numpy as np
@@ -178,7 +179,8 @@ def test_accuracy_is_kept_out_of_the_comparison_table_by_default(data_paths, tmp
     result = Pipeline(_config(data_paths, tmp_path)).run()
 
     comparison = result.analysis.comparison
-    assert not [c for c in comparison.columns if c.startswith("accuracy_")]
+    # Accuracy by split - not its deviation, a registered metric of its own.
+    assert not [c for c in comparison.columns if re.fullmatch(r"accuracy_(train|valid|test)", c)]
     assert [c for c in comparison.columns if c.startswith("adj_gini_")]
     # still computed and written per split, just not surfaced in the comparison
     assert "accuracy" in result.analysis.metrics.columns

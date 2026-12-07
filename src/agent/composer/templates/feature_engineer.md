@@ -25,7 +25,7 @@ not verified does not count against it; you have up to {max_attempts} attempts.
 * Feature levels allowed: {feature_levels}. {l3_rule}
 * Sources you may use: {sources}.
 * The user's gates - a feature is verified when it clears every one:
-  {gates}.
+  {gates}.{complexity}
 
 {scope_notes}{memory}{ideas}
 

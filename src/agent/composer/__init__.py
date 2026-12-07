@@ -94,7 +94,7 @@ def compose(session: Any, stage: str = "propose") -> str:
             l3_rule=("L3 is on: you may request data the direction needs and nobody has."
                      if "L3" in p.levels else "L3 is off: do not request data pulls."),
             sources=", ".join(p.sources) or "none - model columns only",
-            gates=sections.gates(session))
+            gates=sections.gates(session), complexity=sections.complexity(session))
     return _read(name).format(**fields)
 
 

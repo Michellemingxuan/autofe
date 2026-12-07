@@ -58,8 +58,9 @@ def sample_rows(session: Session, source: str = "model_database", n: int = 5,
 
 
 def run_probe(session: Session, code: str, purpose: str = "") -> dict[str, Any]:
-    """Run exploratory code over `base`, every allowed source (`raw`) and the
-    linked sources (`sources`) - any confirmed one it names is joined first."""
+    """Run exploratory code over `base`, every allowed source (`raw`), the linked
+    sources and the run's aggregates (`sources`) - any confirmed source it names is
+    joined first."""
     from agent.tools.linkage import ensure_linked
 
     for source in session.params.sources:
@@ -68,6 +69,8 @@ def run_probe(session: Session, code: str, purpose: str = "") -> dict[str, Any]:
             if problem := ensure_linked(session, source):
                 return {"ok": False, "error": problem}
     _, result = session.run(code, "probe", intent="probe", title=purpose,
-                            raw=session.raw_paths(), sources=dict(session.linked))
+                            raw=session.raw_paths(),
+                            sources={**session.linked,     # an aggregate reads as a feature reads it
+                                     **{a: spec["path"] for a, spec in session.aggregates.items()}})
     session.failed_streak = 0                      # it looked: the next screen may go
     return result.for_agent()

@@ -1,7 +1,34 @@
 # Setting up a use case: its model, metrics, full-data evaluation and cases
 
-What changes from one use case to another lives in its config and in one python
-file of its own. Nothing else needs code.
+What changes from one use case to another lives in its config,
+`configs/<use_case>.yaml` - nothing under `src/` is edited. Start with
+`python -m agent.server -c configs/<use_case>.yaml`; the Setup page edits the same
+keys. Code is needed only for a metric, statistic or model family that is not
+built in, in the use case's own plugins file (section 2).
+
+## Where to edit
+
+| To change | Key in the config | Also on |
+|---|---|---|
+| the model: family, task, parameters | `model.family`, `model.task`, `model.params` | Setup › Evaluation |
+| what it predicts, and a treatment | `data.target`, `data.treatment` | Setup › Model dataset |
+| the base model's columns | `features.base` | |
+| the data | `data.paths`, `discovery.screen_paths`, `data.id_cols`, `data.id_format` | Setup › Model dataset |
+| what the agent is told the task is | `discovery.task_description`, `discovery.task_context_path` | Setup › Task |
+| **the metrics a feature is screened on** (Discover) | `agent.screen_metrics` - metric: the gain it must clear | Discover, per run |
+| **the metrics on the Metrics page** | `analysis.metrics` (Gini, accuracy, capture always) | Setup › Evaluation |
+| the capture rate's top shares | `analysis.capture_rate_percents`, `discovery.capture_percent` | |
+| the metric tuning optimises | `model.tuning.metric` | Setup › Evaluation |
+| **the metrics the verdict judges on** (Evaluate) | `verdict.metrics` - unset: the screen's (docs/verdict_rules.md) | Setup › Evaluation |
+| how complex a feature may be | `agent.max_complexity` | Discover, per run |
+| the model's home in the wiki | `agent.wiki.domain` | |
+| the target cases, Preliminary results | `discovery.additional_data.target_cases` | Setup › Inference; Preliminary |
+| a metric that is not built in | `plugins: [usecases/<use_case>/metrics.py]` | |
+
+Left unset, the metrics follow the model family: a ugboost model measures and
+screens on aida_ml_metrics' Gini, accuracy and accuracy deviation; an XGBoost
+model on Gini (and capture rate, if `agent.min_capture_gain` is set). What each
+key means is in `src/validation/config.py`, beside its default.
 
 ## 1. The model family
 
@@ -35,6 +62,9 @@ data:
 ```
 
 ugboost is imported only when used: outside the private environment it says so.
+A ugboost model measures and screens on aida_ml_metrics' regression Gini, accuracy
+and accuracy deviation (lower is better) by default - built in, no plugins file
+needed; `analysis.metrics` and `agent.screen_metrics` override them.
 A ugboost model is saved as PMML (`models/<variant>.pmml`); it gives no per-row
 contributions, so its features have no SHAP rank.
 
@@ -89,8 +119,11 @@ agent:
 A feature is verified on the screen when it gains more than the minimum on each
 of these - any registered metric of the model's task, or `capture`. For a metric
 registered with `higher_is_better=False` (an error, a deviation) the gain is its
-fall. Unset: Gini and, if `min_capture_gain` is set, capture rate. The Discover
-page offers the same choice per run. Built in for a regression: RMSE, MAE, R².
+fall. Unset: the model family's own (ugboost: the three aida metrics, each above
+0), else Gini and, if `min_capture_gain` is set, capture rate. The Discover
+page offers the same choice per run. Built in for every model: accuracy and
+accuracy deviation (the spread of accuracy across score deciles, lower is better);
+for a regression also RMSE, MAE, R².
 
 ## 3. Evaluation on the full data in BigQuery
 

@@ -202,12 +202,14 @@ export function normalise(field: SetupField, value: unknown): unknown {
 }
 
 /** Numbers, switches, choices, lists, text and YAML mappings - the evaluation settings. */
-export function TypedField({ field, value, onChange, dirty, task }: {
+export function TypedField({ field, value, onChange, dirty, task, family }: {
   field: SetupField; value: unknown; onChange: (v: unknown) => void; dirty: boolean
-  task?: string                  // the model's task: metric choices are those for it
+  task?: string                  // the model's task and family: metric choices are those for them
+  family?: string
 }) {
   const info = field.option_info ?? {}
-  const offered = (field.options ?? []).filter((o) => !task || !info[o]?.tasks || info[o].tasks!.includes(task))
+  const offered = (field.options ?? []).filter((o) => (!task || !info[o]?.tasks || info[o].tasks!.includes(task))
+    && (!info[o]?.families || info[o].families!.includes(family ?? '')))
   const labelOf = (o: string) => info[o]?.label ?? o
   const tipOf = (o: string) => info[o] ? [info[o].help, info[o].higher_is_better ? 'higher is better' : 'lower is better',
     info[o].source !== 'built-in' ? `from ${info[o].source}` : ''].filter(Boolean).join(' · ') : undefined

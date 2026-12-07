@@ -44,7 +44,15 @@ _FORBIDDEN = [
 
 
 def check_code(code: str) -> str | None:
-    """The first rule the script breaks, in words, or None."""
+    """The first rule the script breaks, in words, or None - a script that does not
+    parse first: it would fail as it starts, so it is refused before anything runs."""
+    try:
+        compile(code, "<script>", "exec")
+    except SyntaxError as error:
+        line = (error.text or "").strip()[:120]
+        return (f"the script does not parse - {error.msg}, line {error.lineno}"
+                + (f": `{line}`" if line else "")
+                + ". Send the whole script again, its strings closed")
     for pattern, why in _FORBIDDEN:
         if re.search(pattern, code, flags=re.MULTILINE):
             return (f"the script {why} (`{pattern}`); use the frames it is given - "

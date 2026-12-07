@@ -30,7 +30,7 @@ export type SetupField = {
   upload?: 'context' | 'source_schema' | 'scope_file' | 'scope_note' | 'shot_spec' | 'shot_table'
   options?: string[]
   // A metric choice: what the page shows of it, and the tasks it is for (null: every task)
-  option_info?: Record<string, { label: string; help: string; tasks: string[] | null
+  option_info?: Record<string, { label: string; help: string; tasks: string[] | null; families?: string[] | null
                                  higher_is_better: boolean; source: string }>
   fixed?: string[]               // always on, shown beside the choices
   int?: boolean
@@ -94,7 +94,11 @@ export type Params = {
   ideas_per_round?: number          // ideas asked for at a time; more rounds for a large K
   cases?: string[] | null           // wiki case ids of one area: their patterns direct the run
   screen_metrics?: Record<string, number> | null   // metric -> the gain it must clear
+  max_complexity?: Complexity | null              // the most complex a feature may be
 }
+
+/** A feature's construction complexity, grouped (agent.complexity). */
+export type Complexity = 'simple' | 'moderate' | 'complex'
 
 /** A metric a run may screen on: a registered one of the model's task, or capture rate. */
 export type ScreenMetricChoice = { name: string; label: string; help: string; higher_is_better: boolean
@@ -126,7 +130,8 @@ export type Workspace = {
   scope_notes: { name: string; chars: number }[]
   shots: ShotCategory[]
   defaults: Omit<Params, 'sources'> & { level_weights?: number[] }
-  choices: { models: string[]; engines: string[]; levels: Level[]; screen_metrics?: ScreenMetricChoice[] }
+  choices: { models: string[]; engines: string[]; levels: Level[]; screen_metrics?: ScreenMetricChoice[]
+             complexity?: { level: Complexity; limits: string }[] }
   active_run: string | null
   queued_runs?: number                // runs waiting in line for room
   active_linkage: string | null
@@ -196,6 +201,7 @@ export type LedgerRow = {
   verified: boolean
   reason: string
   deleted?: boolean
+  complexity?: { level: Complexity; operators: number; inputs: number; depth: number; time_windows: number } | null
 }
 
 export type TraceItem =

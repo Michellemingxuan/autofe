@@ -80,9 +80,9 @@ features:
   new_prefix: null
   exclude: []
 
-# The use case's own metrics (and any statistic or model family): aida_ml_metrics'
-# regression Gini, accuracy and accuracy deviation, measured beside the built-in Gini and capture.
-plugins: [usecases/pot_us_sbs/metrics.py]
+# ugboost measures and screens on aida_ml_metrics' Gini, accuracy and accuracy
+# deviation by default (built in); a plugins file adds the use case's own.
+plugins: []
 
 discovery:
   enabled: true
@@ -135,8 +135,6 @@ agent:
     spark.sql.shuffle.partitions: "64"
   max_intents: 5
   min_gini_gain: 0.0
-  # The screen's main metrics and the gain each must clear (Discover can change them per run):
-  screen_metrics: {aida_accuracy: 0.0, aida_accuracy_deviation: 0.0}
   run_dir: outputs/agent_pot_us_sbs
   wiki:
     domain: customer_management/pot_us_sbs   # TODO: the model's home in the wiki
@@ -228,7 +226,7 @@ model:
 
 analysis:
   metrics_on: [train, valid, test]
-  metrics: [aida_gini, aida_accuracy, aida_accuracy_deviation]
+  metrics: null                       # null: ugboost's - aida Gini, accuracy, accuracy deviation
   capture_rate_percents: [0.01, 0.05, 0.10]
   comparison_capture_percents: [0.01, 0.05, 0.10]
   baseline_variant: base

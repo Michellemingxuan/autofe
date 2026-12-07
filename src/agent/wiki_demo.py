@@ -152,13 +152,17 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("-c", "--config", required=True)
-    parser.add_argument("--out", default="outputs/wiki_demo")
+    parser.add_argument("--out", default=None,
+                        help="where the demo is built (default: outputs/wiki_demo at the project root)")
     parser.add_argument("--port", type=int, default=49021)
     parser.add_argument("--no-serve", action="store_true")
     args = parser.parse_args(argv)
-    from agent import at_project_root
+    from agent import PROJECT_ROOT, at_project_root
 
-    cfg, wiki, runs = build(args.config, Path(at_project_root(args.out)))
+    # A path you give is from where you are; the default is the project's outputs/,
+    # wherever the demo is started (from src/ it once made a second outputs/ there).
+    out = Path(args.out).resolve() if args.out else PROJECT_ROOT / "outputs" / "wiki_demo"
+    cfg, wiki, runs = build(at_project_root(args.config), out)
     if args.no_serve:
         return
     from agent.llm_trace import trace_path

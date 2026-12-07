@@ -65,7 +65,7 @@ def test_each_gate_can_be_the_one_that_fails():
 
     assert verdicts.loc["dq_bad", "failed_at"] == "data quality"
     assert verdicts.loc["sel_bad", "failed_at"] == "feature selection"
-    assert verdicts.loc["gini_bad", "failed_at"] == "gini gain"
+    assert verdicts.loc["gini_bad", "failed_at"] == "metric gain"
     assert verdicts.loc["shap_bad", "failed_at"] == "shap rank"
     assert verdicts.loc["good", "verdict"] == PASS
     assert verdicts.loc["good", "failed_at"] == ""
@@ -76,7 +76,7 @@ def test_a_failed_gate_stops_later_gates_being_evaluated():
     verdicts = build_verdicts(["x"], _cfg(), fs=fs).set_index("feature")
     assert verdicts.loc["x", "feature selection"] == FAIL
     # never entered a model, so there is nothing to read at the last two gates
-    assert verdicts.loc["x", "gini gain"] == NOT_REACHED
+    assert verdicts.loc["x", "metric gain"] == NOT_REACHED
     assert verdicts.loc["x", "shap rank"] == NOT_REACHED
 
 
@@ -85,8 +85,39 @@ def test_missing_leave_one_in_makes_the_gini_gate_not_evaluable():
     fs = _selection(["x"])
     analysis = _analysis({"base_plus_new": (0.02, 0.02)}, [])
     verdicts = build_verdicts(["x"], _cfg(), fs=fs, analysis=analysis).set_index("feature")
-    assert verdicts.loc["x", "gini gain"] == NOT_EVALUABLE
+    assert verdicts.loc["x", "metric gain"] == NOT_EVALUABLE
     assert verdicts.loc["x", "verdict"] == PASS   # not punished for missing infrastructure
+
+
+def test_the_verdict_judges_the_screens_metrics_unless_it_names_its_own():
+    """Unset, the verdict follows the screen's metrics - Gini's bar being
+    min_gini_gain; an error's gain is its fall, as the comparison computes it."""
+    from validation import plugins
+
+    follows = Config.from_dict({"model": {"task": "regression"},
+                                "agent": {"screen_metrics": {"adj_gini": 0.0, "rmse": 0.1}},
+                                "verdict": {"min_gini_gain": 0.005}})
+    assert plugins.verdict_metrics(follows) == {"adj_gini": 0.005, "rmse": 0.1}
+    assert plugins.verdict_metrics(_cfg()) == {"adj_gini": 0.005}          # no screen metrics: Gini
+    own = _cfg(metrics={"rmse": 0.0})
+    assert plugins.verdict_metrics(own) == {"rmse": 0.0}
+
+    fs = _selection(["helps", "hurts"])
+    comparison = pd.DataFrame([
+        {"variant": "loi__helps", "gini_gain_test": -0.01, "gini_gain_valid": 0.0,
+         "rmse_gain_test": 0.2, "rmse_gain_valid": 0.1},
+        {"variant": "loi__hurts", "gini_gain_test": 0.05, "gini_gain_valid": 0.0,
+         "rmse_gain_test": -0.3, "rmse_gain_valid": 0.0}])
+    verdicts = build_verdicts(["helps", "hurts"], own, fs=fs,
+                              analysis=AnalysisResult(comparison=comparison,
+                                                      shap_ranking=pd.DataFrame())).set_index("feature")
+    # Judged on RMSE alone: a Gini loss does not fail it, an RMSE rise does.
+    assert verdicts.loc["helps", "metric gain"] == PASS
+    assert verdicts.loc["hurts", "metric gain"] == FAIL
+    assert "RMSE gain -0.3000 on test" in verdicts.loc["hurts", "reason"]
+    assert verdicts.loc["helps", "rmse_gain_test"] == 0.2
+    with pytest.raises(ValueError, match="verdict.metrics names \\['nope'\\]"):
+        _cfg(metrics={"nope": 0.0}).validate()
 
 
 def test_valid_split_must_agree_when_required():
@@ -96,8 +127,8 @@ def test_valid_split_must_agree_when_required():
                             fs=fs, analysis=analysis).set_index("feature")
     lenient = build_verdicts(["x"], _cfg(min_gini_gain=0.005, require_valid_too=False),
                              fs=fs, analysis=analysis).set_index("feature")
-    assert strict.loc["x", "gini gain"] == FAIL
-    assert lenient.loc["x", "gini gain"] == PASS
+    assert strict.loc["x", "metric gain"] == FAIL
+    assert lenient.loc["x", "metric gain"] == PASS
 
 
 def test_shap_gate_is_a_percentile_not_an_absolute_rank():
@@ -119,20 +150,20 @@ def test_shap_gate_is_a_percentile_not_an_absolute_rank():
 def test_all_failing_means_try_a_new_batch():
     verdicts = pd.DataFrame([
         {"feature": "a", "verdict": FAIL, "failed_at": "feature selection"},
-        {"feature": "b", "verdict": FAIL, "failed_at": "gini gain"},
+        {"feature": "b", "verdict": FAIL, "failed_at": "metric gain"},
         {"feature": "c", "verdict": FAIL, "failed_at": "feature selection"},
     ])
     batch = decide_batch(verdicts, _cfg())
     assert batch.verdict == "TRY A NEW BATCH"
     assert batch.n_passed == 0
-    assert batch.failed_at == {"feature selection": 2, "gini gain": 1}
+    assert batch.failed_at == {"feature selection": 2, "metric gain": 1}
     assert "feature selection" in batch.note      # names where most fell
 
 
 def test_one_survivor_is_enough_to_keep_the_batch():
     verdicts = pd.DataFrame([
         {"feature": "a", "verdict": PASS, "failed_at": ""},
-        {"feature": "b", "verdict": FAIL, "failed_at": "gini gain"},
+        {"feature": "b", "verdict": FAIL, "failed_at": "metric gain"},
     ])
     batch = decide_batch(verdicts, _cfg())
     assert batch.verdict == "KEEP" and batch.passed == ["a"]
@@ -172,7 +203,7 @@ def test_pipeline_emits_the_cascade_and_the_batch_call(tmp_path):
     assert verdicts.loc["new_dup_old0", "failed_at"] == "feature selection"
     # the genuine signals reach the later gates
     assert verdicts.loc["new_signal_a", "feature selection"] == PASS
-    assert verdicts.loc["new_signal_a", "gini gain"] in {PASS, FAIL}
+    assert verdicts.loc["new_signal_a", "metric gain"] in {PASS, FAIL}
 
     assert (result.output_dir / "candidate_verdicts.csv").exists()
     assert (result.output_dir / "batch_verdict.json").exists()

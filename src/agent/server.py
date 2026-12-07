@@ -111,6 +111,7 @@ from agent.memory import request_set
 from agent.tools.data_pull import request_lines
 from agent.execution import spark_available
 from agent import themes
+from agent.complexity import choices as complexity_choices
 from agent.session import LEVELS, Decision, RunParams, Session, screen_metric_choices
 from agent.setup import UPLOAD_LIMIT, Setup
 from agent.tools.shots import categories as shot_categories, generate_clustering, write_spec
@@ -452,10 +453,12 @@ def create_app(config_path: str, static_dir: str | None = None,
                          "min_capture_gain": agent.min_capture_gain,
                          "capture_percent": c.discovery.capture_percent,
                          "screen_metrics": RunParams(levels=["L1"]).resolve(w).screen_metrics,
+                         "max_complexity": agent.max_complexity or "complex",
                          "levels": list(LEVELS), "level_weights": list(agent.level_weights)},
             "choices": {"models": list(dict.fromkeys([agent.llm.model, *agent.models])),
                         "engines": ["pandas", *(["spark"] if spark_available() else []), "sql"], "levels": list(LEVELS),
-                        "screen_metrics": screen_metric_choices(w)},
+                        "screen_metrics": screen_metric_choices(w),
+                        "complexity": complexity_choices()},
             "active_run": next(iter(busy_jobs("direction")), None),
             "queued_runs": sum(1 for e in read_queue() if not e["error"]),
             "active_linkage": next(iter(busy_jobs("linkage")), None),

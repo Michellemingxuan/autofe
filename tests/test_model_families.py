@@ -243,3 +243,22 @@ def test_the_screen_and_the_evaluation_fit_the_same_objective_and_parameters():
     assert params["objective"] == "binary:logistic" and params["eta"] == 0.03 and params["seed"] == 7
     own = Config.from_dict({"model": {"task": "binary", "params": {"objective": "binary:hinge", "seed": 1}}})
     assert model_params(own)["objective"] == "binary:hinge" and model_params(own)["seed"] == 1
+
+
+def test_ugboost_measures_and_screens_on_the_aida_metrics_by_default():
+    """A ugboost model: the aida Gini, accuracy and accuracy deviation, unless the
+    config names its own; an xgboost model is never offered them."""
+    from validation.stages.analysis import extra_metrics
+
+    ugb = Config.from_dict({"model": {"task": "regression", "family": "ugboost"}})
+    aida = ["aida_gini", "aida_accuracy", "aida_accuracy_deviation"]
+    assert plugins.default_metrics(ugb) == aida and extra_metrics(ugb) == aida
+    assert set(aida) <= set(plugins.metrics_for("regression", "ugboost"))
+    assert plugins.improvement("aida_accuracy_deviation", 0.3, 0.2) > 0        # lower is better
+    own = Config.from_dict({"model": {"task": "regression", "family": "ugboost"},
+                            "analysis": {"metrics": ["aida_gini"]}})
+    # The verdict's metrics (the screen's: aida) are measured too, whatever the page lists.
+    assert extra_metrics(own) == ["aida_gini", "aida_accuracy", "aida_accuracy_deviation"]
+    xgb = Config.from_dict({"model": {"task": "regression"}})
+    assert plugins.default_metrics(xgb) is None
+    assert not set(aida) & set(plugins.metrics_for("regression", "xgboost")) and "rmse" in extra_metrics(xgb)

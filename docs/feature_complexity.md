@@ -30,8 +30,26 @@ script runs.
 `screen_feature` (`agent/tools/screen.py`, `_complexity`) calls it before the script
 runs and stores the result on the ledger entry as `entry["complexity"]`. The
 `feature_screened` event carries it too, since that event is the entry without its
-code. The counts are **information only**: they gate nothing and are not returned
-to the agent, so they can't steer what it proposes.
+code. The counts gate nothing by themselves; their **level** can (below).
+
+### Three levels, and the run's cap
+
+The counts group into three levels (`agent.complexity.level`) - the first whose
+limits a feature keeps (`LIMITS`, each inclusive):
+
+| Level | depth | operators | inputs | time windows |
+|---|---|---|---|---|
+| simple | ≤ 1 | ≤ 4 | ≤ 2 | ≤ 1 |
+| moderate | ≤ 1 | ≤ 10 | ≤ 4 | ≤ 2 |
+| complex | anything more | | | |
+
+The L1 ratio is simple, `PAY_TO_SPEND` (six operators) moderate, and the monthly
+trend (depth 2) complex. Discover offers a cap per run - Simple, Up to moderate,
+Any (`RunParams.max_complexity`; the default is `agent.max_complexity`, unset: no
+limit). With a cap, the agent's brief states the limits, and `screen_feature`
+refuses a feature above them before anything runs, naming the counts that are
+over ("operators 6 > 4"); no attempt is spent. The trace shows each screened
+feature's level.
 
 ### The counts
 

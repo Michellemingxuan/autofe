@@ -184,7 +184,20 @@ export function NewDirection({ workspace, runs, initialDirection, busy, onStarte
               <input type="number" min={3} max={50} value={params.ideas_per_round ?? 10}
                      onChange={(e) => set('ideas_per_round', Math.max(3, Number(e.target.value) || 3))} />
             </Field>
-            <div />
+            {!l3Only ? (
+              <Field label="Feature complexity"
+                     hint="The most complex a feature may be, counted from its code; one above it is refused before it runs">
+                <div className={s.segment}>
+                  {(workspace.choices.complexity ?? []).map((c) => (
+                    <button key={c.level} title={c.limits}
+                            className={(params.max_complexity ?? 'complex') === c.level ? s.segOn : undefined}
+                            onClick={() => set('max_complexity', c.level)}>
+                      {c.level === 'simple' ? 'Simple' : c.level === 'moderate' ? 'Up to moderate' : 'Any'}
+                    </button>
+                  ))}
+                </div>
+              </Field>
+            ) : <div />}
           </div>
 
           {!l3Only && (

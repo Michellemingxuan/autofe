@@ -36,7 +36,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
-__all__ = ["Entry", "FAMILIES", "METRICS", "STATISTICS", "describe", "family", "family_for", "improvement", "load", "metric", "metrics_for", "model_params",
+__all__ = ["Entry", "FAMILIES", "METRICS", "STATISTICS", "default_metrics", "describe", "screen_metrics", "verdict_metrics", "family", "family_for", "improvement", "load", "metric", "metrics_for", "model_params",
            "model_family", "statistic"]
 
 
@@ -70,26 +70,63 @@ def _register(table: Dict[str, Entry], name: str, fn: Any, **kw: Any) -> Any:
 
 
 def metric(name: str, *, label: str = "", help: str = "", format: str = "number",
-           higher_is_better: bool = True,
-           tasks: Optional[Sequence[str]] = None) -> Callable[[Callable], Callable]:
+           higher_is_better: bool = True, tasks: Optional[Sequence[str]] = None,
+           families: Optional[Sequence[str]] = None) -> Callable[[Callable], Callable]:
     """A model metric: ``fn(df, true_col, pred_col) -> float`` on one split. ``tasks``:
-    the model tasks it is for (binary, regression); None, every task.
-    ``higher_is_better=False`` for an error - its gain is then base minus candidate."""
+    the model tasks it is for (binary, regression); ``families``: the model families
+    (ugboost); None, every one. ``higher_is_better=False`` for an error - its gain is
+    then base minus candidate."""
     return lambda fn: _register(METRICS, name, fn, label=label or name, help=help,
                                 format=format, higher_is_better=higher_is_better,
-                                extra={"tasks": list(tasks) if tasks else None})
+                                extra={"tasks": list(tasks) if tasks else None,
+                                       "families": list(families) if families else None})
 
 
-def metrics_for(task: str) -> List[str]:
-    """The registered metrics for a model task, in the order they registered."""
+def metrics_for(task: str, family: Optional[str] = None) -> List[str]:
+    """The registered metrics for a model task and family, in the order they
+    registered. A metric for some families only is left out when no family is given."""
     _builtins()
-    return [n for n, e in METRICS.items() if not e.extra.get("tasks") or task in e.extra["tasks"]]
+    return [n for n, e in METRICS.items()
+            if (not e.extra.get("tasks") or task in e.extra["tasks"])
+            and (not e.extra.get("families") or family in e.extra["families"])]
+
+
+def default_metrics(cfg: Any) -> Optional[List[str]]:
+    """The metrics a config's model family measures and screens on unless the config
+    says otherwise (ugboost: aida_ml_metrics'); None when the family has none."""
+    _builtins()
+    entry = FAMILIES.get(cfg.model.family)
+    names = list(getattr(entry.fn, "metrics", None) or []) if entry else []
+    known = metrics_for(cfg.model.task, cfg.model.family)
+    return [n for n in names if n in known] or None
 
 
 def improvement(name: str, base: float, candidate: float) -> float:
     """How much better the candidate is on a metric: its gain, or the fall of an error."""
     entry = METRICS.get(name)
     return (candidate - base) if entry is None or entry.higher_is_better else (base - candidate)
+
+
+def screen_metrics(cfg: Any) -> Optional[Dict[str, float]]:
+    """The metrics a feature is screened on by default, each with its least gain:
+    ``agent.screen_metrics``, else the model family's (ugboost: aida) at 0; None
+    when neither - the screen then gates on Gini and capture by their own settings.
+    A run may choose others on Discover."""
+    if cfg.agent.screen_metrics is not None:
+        return {k: float(v) for k, v in cfg.agent.screen_metrics.items()}
+    defaults = default_metrics(cfg)
+    return {n: 0.0 for n in defaults} if defaults else None
+
+
+def verdict_metrics(cfg: Any) -> Dict[str, float]:
+    """The metrics an evaluation's verdict judges a feature on, each with its least
+    gain: ``verdict.metrics``, else the screen's (Gini's least gain being
+    ``verdict.min_gini_gain``, the evaluation's own bar), else Gini alone."""
+    if cfg.verdict.metrics is not None:
+        return {k: float(v) for k, v in cfg.verdict.metrics.items()}
+    chosen = screen_metrics(cfg) or {"adj_gini": 0.0}
+    return {n: float(cfg.verdict.min_gini_gain) if n == "adj_gini" else least
+            for n, least in chosen.items()}
 
 
 def statistic(name: str, *, label: str = "", help: str = "", format: str = "signed",

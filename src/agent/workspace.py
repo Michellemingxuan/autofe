@@ -587,7 +587,7 @@ class Workspace:
                 score=calc_adj_gini, num_boost_round=d.screen_boost_rounds,
                 also_score={"capture": lambda df, y, p: capture_rate(df, y, p, pct),
                             # every registered metric of the task: a run gates on its choice
-                            **{n: plugins.METRICS[n].fn for n in plugins.metrics_for(self.cfg.model.task)
+                            **{n: plugins.METRICS[n].fn for n in plugins.metrics_for(self.cfg.model.task, self.cfg.model.family)
                                if n != "adj_gini"}},
                 nthread=self.cfg.model.threads_per_model or 1,
                 spike_factor=d.spike_factor, redundancy_max_abs=redundancy,

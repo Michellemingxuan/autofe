@@ -537,6 +537,23 @@ def test_a_run_screens_on_the_metrics_the_analyst_chose(no_history):
     assert improvement("rmse", 2.0, 1.5) == 0.5 and improvement("accuracy", 0.5, 0.7) == pytest.approx(0.2)
 
 
+def test_a_run_capped_at_simple_refuses_a_feature_above_it_before_it_runs(no_history):
+    workspace = no_history
+    with pytest.raises(ValueError, match="max_complexity"):
+        RunParams(max_complexity="hard").resolve(workspace)
+    assert RunParams().resolve(workspace).max_complexity == "complex"        # no limit
+    session = _session(workspace, "payments vs spend", params=RunParams(K=1, max_complexity="simple"))
+    from agent.composer import compose
+
+    assert "Feature complexity: up to simple" in compose(session)
+    for source in ("payments", "spends"):
+        assert propose_linkage(session, source, LINK, "event_dt")["ok"]
+    attempts = session.attempts
+    reply = screen_feature(session, "pay_to_spend_90d", "d", "L2", PAY_TO_SPEND)
+    assert not reply["ok"] and "it is moderate - this run takes features up to simple" in reply["error"]
+    assert "operators" in reply["error"] and session.attempts == attempts      # nothing spent
+
+
 SPEC = """# Early cures
 ## 1. Context
 Customers who went past due and cured.
@@ -1183,8 +1200,10 @@ def test_a_request_beyond_the_cas_scope_is_an_idea_with_no_sql_and_is_challenged
     assert record["scope"] == "beyond_scope" and record["sql"] == "" and record["tables"] == []
     assert not (session.run_dir / "data_requests" / "R1_rla_treatments.sql").exists()
 
-    verdict = challenge_request(session, "R1", "new", "no source carries treatments")
-    assert verdict["status"] == "kept"
+    # The id with its title, and columns as one string: read as R1 and a list.
+    verdict = challenge_request(session, "R1: rla_treatments (L3 beyond scope)", "new",
+                                "no source carries treatments", "")
+    assert verdict["status"] == "kept" and session.data_requests[0]["challenge"]["columns"] == []
     summary = validated_sql(session)
     assert "Beyond scope" in summary and "RLA strategy log" in summary
     assert "Beyond scope - the data it needs" in \
@@ -2122,6 +2141,24 @@ def test_an_aggregate_joins_through_a_linkage_that_names_the_source_columns(no_h
     dropped = define_aggregate(session, "spends_by_month", "spends", "month", "monthly spend",
                                BY_MONTH, key="customer_id")
     assert not dropped["ok"] and "kept none of the aggregate's" in dropped["error"]
+
+
+def test_a_probe_reads_the_runs_aggregates_and_a_script_that_does_not_parse_costs_nothing(no_history):
+    from agent.tools import run_probe
+    from agent.tools.aggregate import define_aggregate
+
+    session = _session(no_history, "spend by month", params=RunParams(K=3))
+    assert propose_linkage(session, "spends", LINK, "event_dt")["ok"]
+    assert define_aggregate(session, "spends_by_month", "spends", "month", "monthly spend",
+                            BY_MONTH, key="customer_id")["ok"]
+    seen = run_probe(session, 'print(sorted(sources["spends_by_month"].columns))', "look")
+    assert seen["ok"] and "n_txn" in seen["stdout"], seen
+    # A script cut off mid-string: refused before it runs, no attempt spent.
+    attempts = session.attempts
+    cut = screen_feature(session, "spend_trend", "d", "L1",
+                         'def build(spark, sources, base):\n    return base[["id"]].assign(x="a)\n')
+    assert not cut["ok"] and "does not parse" in cut["error"] and "line 2" in cut["error"]
+    assert session.attempts == attempts
 
 
 def test_an_aggregate_summarises_a_source_before_it_is_joined(no_history):

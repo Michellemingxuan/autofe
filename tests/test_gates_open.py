@@ -63,13 +63,13 @@ def test_open_gates_measure_every_candidate_at_every_gate(frames, tmp_path):
     verdicts = result.verdicts.set_index("feature")
 
     # nothing is short-circuited: no cell says "not reached"
-    gates = ["data quality", "feature selection", "gini gain", "shap rank"]
+    gates = ["data quality", "feature selection", "metric gain", "shap rank"]
     assert NOT_REACHED not in verdicts[gates].to_numpy()
 
     # a candidate the selection screen rejected still carries later-stage evidence
     rejected = verdicts.loc["new_noise"]
     assert rejected["feature selection"] == FAIL
-    assert rejected["gini gain"] in {PASS, FAIL}
+    assert rejected["metric gain"] in {PASS, FAIL}
     assert rejected["shap rank"] in {PASS, FAIL}
     assert pd.notna(rejected["shap_rank_pct"])
 
@@ -82,7 +82,7 @@ def test_enforce_stops_at_the_first_failing_gate(frames, tmp_path):
 
     assert verdicts.loc["new_constant", "data quality"] == FAIL
     assert verdicts.loc["new_constant", "feature selection"] == NOT_REACHED
-    assert verdicts.loc["new_noise", "gini gain"] == NOT_REACHED
+    assert verdicts.loc["new_noise", "metric gain"] == NOT_REACHED
     assert "new_constant" not in result.dataset.new_features
     assert "new_noise" not in result.dataset.new_features
 

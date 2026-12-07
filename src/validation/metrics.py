@@ -52,6 +52,32 @@ def calc_accuracy(df: pd.DataFrame, true_var: str, pred_var: str, k: int = 10) -
     return (1 - cal_acc_worker(z, pred_var, true_var))
 
 
+@metric("accuracy_deviation", label="Accuracy deviation", higher_is_better=False,
+        help="How unevenly accurate the model is across score deciles: the standard deviation "
+             "of each decile's accuracy (1 - |mean predicted - mean actual| / |mean actual|) "
+             "- lower is better")
+def _accuracy_deviation(df: pd.DataFrame, true_var: str, pred_var: str) -> float:
+    return calc_accuracy_deviation(df, true_var, pred_var)
+
+
+def calc_accuracy_deviation(df: pd.DataFrame, true_var: str, pred_var: str, k: int = 10) -> float:
+    """The spread of the per-bin accuracy behind calc_accuracy: the same k bins by
+    score, each bin's 1 - |mean predicted - mean actual| / |mean actual|, and their
+    standard deviation. A bin whose actual mean is 0 has no accuracy and is left out."""
+    df = df.loc[~((df[true_var].isnull()) | (df[true_var] == MISSING_SENTINEL))]
+    n = len(df)
+    if n == 0:
+        return float("nan")
+    y = df.sort_values(pred_var, ascending=False)
+    grp = np.floor(k * np.arange(n) / n).astype(int)
+    z = y[[pred_var, true_var]].groupby(grp).mean()
+    z = z[z[true_var] != 0]
+    if len(z) < 2:
+        return float("nan")
+    per_bin = 1 - (z[pred_var] - z[true_var]).abs() / z[true_var].abs()
+    return float(per_bin.std(ddof=0))
+
+
 # Errors of an amount: for a regression (a balance, a ugboost model's target).
 def _scored(df: pd.DataFrame, true_var: str, pred_var: str) -> pd.DataFrame:
     df = df[[true_var, pred_var]].dropna()
@@ -144,3 +170,38 @@ def gini_gain(challenger: float, champion: float) -> Dict[str, float]:
     gain = challenger - champion
     pct = gain / abs(champion) if champion != 0 else float("nan")
     return {"gini_gain": float(gain), "gini_gain_pct": float(pct)}
+
+
+# aida_ml_metrics' regression measures - ugboost's defaults (UGBoost.metrics).
+# The library is in the private environment only: imported when one is computed.
+_AIDA = dict(n_bins=10, weight=None, rounding=5, binning_type="uniform_population")
+
+
+def _aida(fn: str, df: pd.DataFrame, true_col: str, pred_col: str) -> dict:
+    import aida_ml_metrics.regression as aida
+
+    return getattr(aida, fn)(data=df, label=true_col, score=pred_col, **_AIDA)
+
+
+def _key(out: dict, key: str) -> float:
+    if key not in out:                       # say what the result holds instead
+        raise KeyError(f"{key} is not in aida_ml_metrics' result: {sorted(out)}")
+    return float(out[key])
+
+
+@metric("aida_gini", label="Gini (aida)", families=["ugboost"],
+        help="aida_ml_metrics regression Gini: 10 uniform-population bins")
+def _aida_gini(df, true_col, pred_col):
+    return _key(_aida("gini", df, true_col, pred_col), "gini")
+
+
+@metric("aida_accuracy", label="Accuracy (aida)", families=["ugboost"],
+        help="aida_ml_metrics regression accuracy: 10 uniform-population bins")
+def _aida_accuracy(df, true_col, pred_col):
+    return _key(_aida("accuracy", df, true_col, pred_col), "accuracy")
+
+
+@metric("aida_accuracy_deviation", label="Accuracy deviation (aida)", families=["ugboost"],
+        higher_is_better=False, help="aida_ml_metrics regression accuracy's deviation - lower is better")
+def _aida_accuracy_deviation(df, true_col, pred_col):
+    return _key(_aida("accuracy", df, true_col, pred_col), "aida_accuracy_deviation")

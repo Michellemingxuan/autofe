@@ -395,7 +395,7 @@ class Pipeline:
             lines += [
                 _md_table(result.verdicts[[c for c in (
                     "feature", "verdict", "failed_at", "data quality", "feature selection",
-                    "gini gain", "shap rank", "n_gates_failed", "reason")
+                    "metric gain", "shap rank", "n_gates_failed", "reason")
                     if c in result.verdicts.columns]]),
                 "",
             ]

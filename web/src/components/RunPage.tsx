@@ -80,6 +80,9 @@ export function RunPage({ runId, onChange, onDeleted, onRerun }: {
               ))}
               {!l3 && !p.screen_metrics && <span>Gini Δ &gt; {p.min_gini_gain}</span>}
               {!l3 && !p.screen_metrics && p.min_capture_gain != null && <span>capture Δ &gt; {p.min_capture_gain}</span>}
+              {!l3 && p.max_complexity && p.max_complexity !== 'complex' && (
+                <span>complexity ≤ {p.max_complexity}</span>
+              )}
               <span>{p.sources.length ? p.sources.join(', ') : 'no sources'}</span>
             </div>
           )}

@@ -256,8 +256,14 @@ class VerdictConfig:
     something, and it decides the default below.
     """
     enabled: bool = True
-    gini_split: str = "test"            # split the gini gain is judged on
+    gini_split: str = "test"            # split the metric gains are judged on
     min_gini_gain: float = 0.005        # below this, the feature did not move the model
+    # The metrics a feature must gain on, each with the least gain - any registered
+    # metric of the task, or "capture" (an error's gain is its fall), e.g.
+    # {aida_accuracy: 0.0, aida_accuracy_deviation: 0.0}. None: the screen's
+    # (agent.screen_metrics, else the model family's), Gini's least gain being
+    # min_gini_gain; with neither, Gini alone (validation.plugins.verdict_metrics).
+    metrics: Optional[Dict[str, float]] = None
     # Off, because valid is machinery rather than evidence. A discovered feature
     # was *selected* on valid rows, so requiring a valid gain asks it to repeat
     # the thing it was picked for - a gate that cannot fail for the reason it
@@ -620,6 +626,9 @@ class AgentConfig:
     # registered metric of the task (an error's gain is its fall) and "capture";
     # e.g. {aida_accuracy: 0.0, rmse: 0.0}. None: Gini and capture, as above.
     screen_metrics: Optional[Dict[str, float]] = None
+    # The most complex a feature may be, by its construction (agent.complexity):
+    # simple | moderate | complex (None: no limit). Discover can change it per run.
+    max_complexity: Optional[str] = None
     # The time limits on its scripts; the model calls' are in llm.
     timeouts: "TimeoutsConfig" = field(default_factory=lambda: TimeoutsConfig())
     # The cheap checks on a feature (C0-C2), before the screen's fit.
@@ -799,8 +808,17 @@ class Config:
         for key in ("engine", "linkage_engine"):
             if getattr(self.agent, key) not in ("pandas", "spark"):
                 raise ValueError(f"agent.{key} must be pandas|spark, got {getattr(self.agent, key)!r}")
+        if self.agent.max_complexity not in (None, "simple", "moderate", "complex"):
+            raise ValueError("agent.max_complexity must be simple, moderate or complex, got "
+                             f"{self.agent.max_complexity!r}")
+        if self.verdict.metrics is not None:
+            known = {*plugins.metrics_for(self.model.task, self.model.family), "capture"}
+            unknown = sorted(set(self.verdict.metrics) - known)
+            if unknown or not self.verdict.metrics:
+                raise ValueError(f"verdict.metrics names {unknown or 'nothing'}; choose from "
+                                 f"{sorted(known)}")
         if self.agent.screen_metrics is not None:
-            known = {*plugins.metrics_for(self.model.task), "capture"}
+            known = {*plugins.metrics_for(self.model.task, self.model.family), "capture"}
             unknown = sorted(set(self.agent.screen_metrics) - known)
             if unknown or not self.agent.screen_metrics:
                 raise ValueError(f"agent.screen_metrics names {unknown or 'nothing'}; choose from "

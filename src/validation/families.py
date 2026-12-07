@@ -50,6 +50,7 @@ class ModelFamily:
     name = "?"
     suffix = ".bin"
     early_stopping = False             # uses a "valid" split to stop
+    metrics: Sequence[str] = ()        # measured and screened on by default, beside Gini
 
     def defaults(self, task: str) -> Dict[str, Any]:
         """Its parameters when the config gives none."""
@@ -175,6 +176,7 @@ class UGBoost(ModelFamily):
     Model.predict (e.g. treatment_focus_values). The treatment column comes from
     ``columns`` (``data.treatment``)."""
     suffix = ".pmml"
+    metrics = ("aida_gini", "aida_accuracy", "aida_accuracy_deviation")   # validation.metrics
 
     def defaults(self, task: str) -> Dict[str, Any]:
         return {"algorithm": "ugbf", "objective": "squarederror" if task == "regression"

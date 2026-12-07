@@ -28,6 +28,7 @@ import pandas as pd
 from validation.config import Config
 from validation.data import Dataset
 from validation.logging_utils import get_logger, timed
+from validation import plugins
 from validation.metrics import evaluate_predictions, gini_gain
 from validation.parallel import parallel_map
 from validation.stages.modeling import ModelResult
@@ -484,14 +485,19 @@ BUILT_IN = ("adj_gini", "accuracy")      # in every metrics row already (evaluat
 
 def extra_metrics(cfg: Config) -> List[str]:
     """The registered metrics computed beside Gini and capture: the config's
-    ``analysis.metrics``, or every one registered for the model's task."""
+    ``analysis.metrics``, else its model family's defaults (ugboost: the aida
+    ones), else every one registered for the model's task and family."""
     from validation import plugins
     from validation.config import PROJECT_ROOT
 
     plugins.load(cfg.plugins, PROJECT_ROOT)
     names = (cfg.analysis.metrics if cfg.analysis.metrics is not None
-             else plugins.metrics_for(cfg.model.task))
-    return [n for n in names if n not in BUILT_IN]
+             else plugins.default_metrics(cfg)
+             or plugins.metrics_for(cfg.model.task, cfg.model.family))
+    # The verdict's metrics are measured too, whatever the page shows - accuracy
+    # among them, though the comparison leaves it out otherwise.
+    judged = [n for n in plugins.verdict_metrics(cfg) if n not in ("adj_gini", "capture")]
+    return [n for n in dict.fromkeys([*names, *judged]) if n not in BUILT_IN or n in judged]
 
 
 def _build_comparison(
@@ -536,7 +542,7 @@ def _build_comparison(
         wide = wide.join(captured)
 
     for name in extra_metrics(cfg):
-        if name in metrics.columns:
+        if name in metrics.columns and not (name == "accuracy" and cfg.analysis.include_accuracy):
             more = metrics.pivot(index="variant", columns="split", values=name)
             more.columns = [f"{name}_{c}" for c in more.columns]
             wide = wide.join(more)
@@ -569,7 +575,10 @@ def _build_comparison(
             for split in splits:
                 col = f"{name}_{split}"
                 if col in wide.columns:
-                    wide[f"{name}_gain_{split}"] = wide[col] - float(wide.loc[baseline, col])
+                    # its improvement: for an error or a deviation, its fall
+                    base = float(wide.loc[baseline, col])
+                    wide[f"{name}_gain_{split}"] = [plugins.improvement(name, base, float(v))
+                                                    for v in wide[col]]
 
         # capture rate is the metric a reviewer actually feels, so give it a gain too
         for percent in cfg.analysis.comparison_capture_percents:

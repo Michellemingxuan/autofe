@@ -271,7 +271,7 @@ def for_agent(session: Session, toolset: str | None = None) -> list[Any]:
 
     @function_tool(name_override="challenge_request")
     def _challenge_request(intent: str, verdict: str, reasoning: str,
-                           columns: list[str] | None = None, code: str = "") -> str:
+                           columns: list[str] | str | None = None, code: str = "") -> str:
         """Challenge your own proposal: can its information be built from the data that exists
         now? Record the verdict; a construction you give is run on the screen rows, and one
         that runs drops the request.
@@ -280,7 +280,7 @@ def for_agent(session: Session, toolset: str | None = None) -> list[Any]:
             intent: the proposal, e.g. "R1".
             verdict: constructible, partly or new - can its information be built from current data?
             reasoning: two or three sentences - what exists now, and what does not.
-            columns: the existing columns a construction uses.
+            columns: the existing columns a construction uses (a list).
             code: required for constructible, welcome for partly: a script defining
                 build(spark, sources, base) returning the id column and one column, `proxy`.
         """

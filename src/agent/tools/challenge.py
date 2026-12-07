@@ -43,8 +43,13 @@ VERDICTS = ("constructible", "partly", "new")
 
 
 def challenge_request(session: Session, intent: str, verdict: str, reasoning: str,
-                      columns: list[str] | None = None, code: str = "") -> dict[str, Any]:
+                      columns: list[str] | str | None = None, code: str = "") -> dict[str, Any]:
     """Record the verdict on one proposal; run its construction; keep or drop it."""
+    # The proposal by its id, also when the title comes with it ("R1: issuer_limit_log ...");
+    # columns as a list, also when they come as one comma-separated string.
+    intent = (m.group(0) if (m := re.match(r"\s*R\d+\b", str(intent))) else str(intent)).strip()
+    if isinstance(columns, str):
+        columns = [c.strip() for c in columns.split(",") if c.strip()]
     record = next((r for r in session.data_requests if r.get("intent") == intent), None)
     if record is None:
         return {"ok": False, "error": f"no proposal {intent!r}; proposals: "
