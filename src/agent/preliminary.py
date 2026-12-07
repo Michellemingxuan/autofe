@@ -9,10 +9,15 @@ Feature by feature, before any evaluation - the features picked from the pool:
                the cases' files change), beside the scores they carry
                (``target_cases.compare``: cdss, tsr ...)
     negative   non-cases of the screen sample - customers that are not a target
-               case (binary: whose rows are all target 0), up to
-               ``target_cases.negatives`` of them, with the values the screen
+               case (binary: whose rows are all target 0), as many as there are
+               cases (paired: 24 cases, 24 non-cases), with the values the screen
                computed. A customer and a date are read back out of the model id
                (``id_template``), so a non-case has rows over time too.
+
+Beside the features, any column of the dataset to compare with (a score the model
+data already carries - credit_loss_prob, say): chosen on the page, by default
+``target_cases.compare``; the cases' own rows give its values for the positives,
+the screen files for the negatives.
 
 * **Statistics** per series (each feature, each comparison score): every registered
   group statistic (validation.statistics, and a use case's own) of the cases at
@@ -131,8 +136,22 @@ def _screen_columns(ws: Workspace, names: list[str]) -> pd.DataFrame:
     return frame.drop_duplicates(ws.id_col).set_index(ws.id_col)
 
 
+def compare_choices(ws: Workspace, cases: pd.DataFrame) -> list[str]:
+    """The numeric columns of the dataset a feature may be compared with: in the
+    screen files (the negatives' values) and in the cases' rows (the positives')."""
+    numeric: list[str] = []
+    for path in ws.cfg.discovery.screen_paths.values():
+        head = (pd.read_csv(path, nrows=200) if path.endswith(".csv")
+                else pd.read_parquet(path).head(200))
+        numeric += [c for c in head.columns if pd.api.types.is_numeric_dtype(head[c])]
+    skip = {ws.id_col, ws.target, *(ws.cfg.data.id_cols or [])}
+    have = set(cases.columns) if not cases.empty else None
+    return [c for c in dict.fromkeys(numeric)
+            if c not in skip and not c.startswith("_") and (have is None or c in have)]
+
+
 def _negatives(ws: Workspace, columns: dict[str, dict[str, Any]], compare: list[str],
-               cases: set[str], notes: list[str]) -> pd.DataFrame:
+               cases: set[str], notes: list[str], n: int, seed: int = 0) -> pd.DataFrame:
     """Non-cases of the screen sample, their rows with a customer and a time read out
     of the id, and the values the screen computed."""
     tc = ws.cfg.discovery.additional_data.target_cases
@@ -149,9 +168,13 @@ def _negatives(ws: Workspace, columns: dict[str, dict[str, Any]], compare: list[
     if ws.cfg.model.task == "binary":
         hit = frame.groupby("_case")[ws.target].transform("max")
         frame = frame[hit.fillna(0) == 0]
+    # As many as the cases - paired one to one - those with the longest history first
+    # among a random draw, so a pair sets a case beside a non-case with rows over time.
     customers = frame["_case"].drop_duplicates()
-    if tc.negatives > 0 and len(customers) > tc.negatives:
-        customers = customers.sample(n=tc.negatives, random_state=0)
+    if n > 0 and len(customers) > n:
+        drawn = customers.sample(n=min(len(customers), n * 5), random_state=seed)
+        rows = frame[frame["_case"].isin(set(drawn))].groupby("_case").size()
+        customers = rows.sort_values(ascending=False, kind="stable").index[:n].to_series()
         frame = frame[frame["_case"].isin(set(customers))]
     root = Path(ws.cfg.agent.run_dir)
     for column, f in columns.items():
@@ -216,7 +239,8 @@ def _timelines(frame: pd.DataFrame, series: list[str], most_rows: bool) -> dict[
     return out
 
 
-def preliminary(ws: Workspace, keys: list[str], bin_days: int = 30, window: int = 365) -> dict[str, Any]:
+def preliminary(ws: Workspace, keys: list[str], bin_days: int = 30, window: int = 365,
+                compare: list[str] | None = None, seed: int = 0) -> dict[str, Any]:
     from validation import plugins
     from validation.config import PROJECT_ROOT
     from validation.statistics import compare as compare_groups
@@ -228,6 +252,7 @@ def preliminary(ws: Workspace, keys: list[str], bin_days: int = 30, window: int 
         raise ValueError(f"not in the feature pool: {', '.join(unknown)}")
     columns = _columns([pool[k] for k in dict.fromkeys(keys)])
     tc = ws.cfg.discovery.additional_data.target_cases
+    compare = [c for c in (tc.compare if compare is None else compare) if c not in columns]
     notes: list[str] = []
 
     # The cases, the features computed on them.
@@ -250,19 +275,24 @@ def preliminary(ws: Workspace, keys: list[str], bin_days: int = 30, window: int 
                 notes.append(f"the features could not be computed on the cases: "
                              f"{type(error).__name__}: {error}")
         cases = rows
-    missing = [c for c in tc.compare if c not in cases.columns]
+    missing = [c for c in compare if c not in cases.columns]
     if missing and not cases.empty:
-        notes.append(f"the cases carry no {', '.join(missing)} - check target_cases.compare")
+        notes.append(f"the cases carry no {', '.join(missing)} - no positives for it")
     event = None
     if not cases.empty and tc.event_column and tc.event_column in cases.columns:
         event = pd.to_datetime(cases[tc.event_column], errors="coerce")
-    elif not cases.empty:
-        notes.append("no event_column set: each case lines up on its last row")
+    # Unset, each case lines up on its last row - the default, not a warning.
     cases = _days(cases, event, window)
 
-    negatives = _days(_negatives(ws, columns, tc.compare, set(cases["_case"].astype(str)), notes),
-                      None, window)
-    series = [c for c in [*columns, *tc.compare] if c in cases.columns or c in negatives.columns]
+    n_cases = int(cases["_case"].nunique()) if not cases.empty else 0
+    negatives = _days(_negatives(ws, columns, compare, set(cases["_case"].astype(str)), notes,
+                                 n_cases or tc.negatives, seed), None, window)
+    series = [c for c in [*columns, *compare] if c in cases.columns or c in negatives.columns]
+    # The pairs: each case beside a non-case - the cases in order, the non-cases by
+    # how long their history is.
+    timelines = {"positive": _timelines(cases, series, most_rows=False),
+                 "negative": _timelines(negatives, series, most_rows=True)}
+    pairs = list(zip(timelines["positive"], timelines["negative"]))
 
     last = {g: frame.sort_values("_days").groupby("_case").head(1) if not frame.empty else frame
             for g, frame in (("positive", cases), ("negative", negatives))}
@@ -275,15 +305,16 @@ def preliminary(ws: Workspace, keys: list[str], bin_days: int = 30, window: int 
               for g, frame in (("positive", cases), ("negative", negatives))}
 
     return finite({
-        "bin_days": bin_days, "window": window,
+        "bin_days": bin_days, "window": window, "seed": seed,
         "features": [{"column": c, "key": f["key"], "name": f["name"], "run_id": f["run_id"]}
                      for c, f in columns.items()],
-        "compare": [c for c in tc.compare if c in series],
+        "compare": [c for c in compare if c in series],
+        "compare_choices": [c for c in compare_choices(ws, cases) if c not in columns],
+        "pairs": [list(p) for p in pairs],
         "groups": {"positive": int(cases["_case"].nunique()) if not cases.empty else 0,
                    "negative": int(negatives["_case"].nunique()) if not negatives.empty else 0},
         "event": tc.event_column or "the last row of each case",
         "stats": stats, "negatives": ref, "curves": curves,
-        "timelines": {"positive": _timelines(cases, series, most_rows=False),
-                      "negative": _timelines(negatives, series, most_rows=True)},
+        "timelines": timelines,
         "notes": notes,
     })

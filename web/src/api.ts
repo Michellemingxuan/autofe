@@ -44,8 +44,8 @@ export const api = {
   themes: () => call<ThemePool>('/api/themes'),
   cases: () => call<WikiCase[]>('/api/cases'),
   plugins: () => call<Plugins>('/api/plugins'),
-  preliminary: (keys: string[], bin = 30, window = 365) =>
-    post<Preliminary>('/api/preliminary', { keys, bin, window }),
+  preliminary: (keys: string[], bin = 30, window = 365, compare: string[] | null = null, seed = 0) =>
+    post<Preliminary>('/api/preliminary', { keys, bin, window, compare, seed }),
   makeThemes: () => post<ThemePool>('/api/themes'),
   upload: async (kind: string, file: File) => {
     // Multipart, so not through `call`, which sends JSON.

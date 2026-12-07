@@ -98,3 +98,7 @@
 .searchRow { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--j-border); }
 .search { flex: 1; min-width: 0; border: 1px solid var(--j-border-strong); border-radius: var(--j-radius-ctl); padding: 6px 10px; font-size: var(--j-fs-sm); }
 .search:focus { outline: 2px solid var(--j-accent-line); outline-offset: 0; border-color: var(--j-accent); }
+
+.unmeasured { font-size: var(--j-fs-meta); color: var(--j-warn-ink); background: var(--j-warn-bg); border-radius: var(--j-radius-pill); padding: 0 7px; white-space: nowrap; }
+.gains { display: inline-flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.deltaBad { color: var(--j-danger); }

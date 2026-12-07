@@ -122,7 +122,8 @@ registered with `higher_is_better=False` (an error, a deviation) the gain is its
 fall. Unset: the model family's own (ugboost: the three aida metrics, each above
 0), else Gini and, if `min_capture_gain` is set, capture rate. The Discover
 page offers the same choice per run. Built in for every model: accuracy and
-accuracy deviation (the spread of accuracy across score deciles, lower is better);
+accuracy deviation (how unevenly the error is spread across score deciles, each
+decile's miss over the overall mean - lower is better);
 for a regression also RMSE, MAE, R².
 
 ## 3. Evaluation on the full data in BigQuery
@@ -168,22 +169,26 @@ evaluation's log (`sql_checked` per draft).
 discovery:
   additional_data:
     target_cases:
-      event_column: default_dt          # the cases' event date; unset: each case's last row
-      compare: [cdss_score, tsr_score]  # scores the cases carry, drawn beside the features
-      negatives: 2000                   # non-case customers of the screen sample
+      event_column: default_dt              # optional; unset: each case's last row
+      compare: [credit_loss_prob]           # optional: the columns compared with at first
 ```
 
-Preliminary results come first under Evaluate and need no evaluation. These three
-are set on the page itself (its Cases card: the event date and the scores chosen
-from the columns the cases carry), not on Setup. Pick features from the pool. Positive: the target cases, each feature computed on
-their histories as an evaluation would (kept per feature, until its code or the
-cases' files change). Negative: customers of the screen sample that are not a
+Preliminary results come first under Evaluate and need no evaluation; nothing on
+the page needs setting first. Pick features from the pool. Positive: the target
+cases, each feature computed on their histories as an evaluation would (kept per
+feature, until its code or the cases' files change). Negative: as many customers
+of the screen sample as there are cases (24 cases, 24 non-cases), that are not a
 case (binary: all their rows target 0), with the values the screen computed - a
 customer and a date read back out of the model id by `id_template`, so a non-case
-has rows over time too. The page shows every registered statistic per series,
-each group's median per bin over the days before the event (a non-case lines up
-on its last row), and one case beside one non-case. Normalised, every series is
-in the negatives' standard deviations, so a feature and a score read on one axis.
+has rows over time too. Each case is paired with a non-case.
+
+The page shows every registered statistic per series and, over the days before
+the event, one case beside its paired non-case (stepping through the pairs) or
+each group's median per bin. Compare with any numeric column of the dataset - a
+score the model data already carries, such as `credit_loss_prob` - added on the
+page; each feature and each compared column can be shown or hidden. Normalised,
+every series is in the non-cases' standard deviations from their mean, so a
+feature and a score read on one axis.
 
 ## 5. On the Setup page
 

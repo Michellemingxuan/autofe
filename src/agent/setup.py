@@ -214,22 +214,6 @@ BLOCKS: list[dict[str, Any]] = [
              "label": "Transactions", "kind": "path", "section": "Cases",
              "help": "The cases' transactions (.csv or .parquet)"},
      }},
-    # Set on the Preliminary results page, not on Setup.
-    {"key": "preliminary", "title": "Preliminary results", "folder": False,
-     "help": "How the cases line up and what they are set against.",
-     "fields": {
-         "discovery.additional_data.target_cases.event_column": {
-             "label": "Event date column", "kind": "text", "null_if_empty": True,
-             "help": "Preliminary results line the cases up on the days before it; empty: each "
-                     "case's last row"},
-         "discovery.additional_data.target_cases.compare": {
-             "label": "Comparison scores", "kind": "texts",
-             "help": "Scores the cases already carry (cdss, tsr ...), drawn beside the features; "
-                     "comma separated"},
-         "discovery.additional_data.target_cases.negatives": {
-             "label": "Non-cases sampled", "kind": "number", "int": True,
-             "help": "Non-case customers of the screen sample, the negative group"},
-     }},
 ]
 # Keys that moved out of the agent section: overrides saved before still load.
 MOVED = {"agent.id_format": "data.id_format",

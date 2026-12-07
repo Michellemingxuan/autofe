@@ -497,7 +497,9 @@ def extra_metrics(cfg: Config) -> List[str]:
     # The verdict's metrics are measured too, whatever the page shows - accuracy
     # among them, though the comparison leaves it out otherwise.
     judged = [n for n in plugins.verdict_metrics(cfg) if n not in ("adj_gini", "capture")]
-    return [n for n in dict.fromkeys([*names, *judged]) if n not in BUILT_IN or n in judged]
+    # Accuracy is always given its gain: only its raw values per split stay out of
+    # the comparison unless analysis.include_accuracy (they are noisy on small splits).
+    return [n for n in dict.fromkeys(["accuracy", *names, *judged]) if n != "adj_gini"]
 
 
 def _build_comparison(
@@ -579,6 +581,11 @@ def _build_comparison(
                     base = float(wide.loc[baseline, col])
                     wide[f"{name}_gain_{split}"] = [plugins.improvement(name, base, float(v))
                                                     for v in wide[col]]
+
+        # accuracy's raw values were joined for its gain; they stay out of the table
+        # unless asked for (analysis.include_accuracy)
+        if not cfg.analysis.include_accuracy:
+            wide = wide.drop(columns=[f"accuracy_{s}" for s in splits if f"accuracy_{s}" in wide.columns])
 
         # capture rate is the metric a reviewer actually feels, so give it a gain too
         for percent in cfg.analysis.comparison_capture_percents:

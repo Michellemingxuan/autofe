@@ -854,7 +854,15 @@ def main(spec_path: str) -> None:
     except _Done:
         out["ok"] = True
     except Exception as error:  # noqa: BLE001 - every failure goes back to the agent as text
-        tb = traceback.format_exc()
+        # A long message cut to its start and its end - a KeyError can list thousands
+        # of ids, and kept whole it would push the error's type and the script's
+        # lines out; its end says what went wrong ("not in index").
+        message = str(error)
+        if len(message) > 400:
+            message = f"{message[:300]} … ({len(message) - 400:,} characters) … {message[-100:]}"
+        tb = ("Traceback (most recent call last):\n"
+              + "".join(traceback.format_tb(error.__traceback__))
+              + f"{type(error).__name__}: {message}\n")
         if note := _missing_column(error, spec):
             tb += note                                  # the last line: what agent.execution keeps
         out["error"] = tb[-_MAX_TEXT:]

@@ -92,7 +92,9 @@ def run_linkage(events: list[dict[str, Any]]) -> dict[str, str]:
 
 
 def feature_pool(ws: Workspace) -> list[dict[str, Any]]:
-    """Every verified feature of every run, newest run first.
+    """Every verified feature of every run, newest run first - and every one the
+    screen could not measure (``unmeasured``: constant on its sample), which only
+    an evaluation on the full data can judge.
 
     Each carries the linkage code for its sources; ``missing_linkage`` lists
     sources with none recorded in the run and none confirmed now; ``missing_source``
@@ -109,7 +111,9 @@ def feature_pool(ws: Workspace) -> list[dict[str, Any]]:
         started = next((e for e in events if e["event"] == "run_started"), {})
         linkage = run_linkage(events)
         for entry in json.loads(ledger.read_text()):
-            if not entry.get("verified") or entry.get("deleted"):
+            # Verified ones, and those the screen sample could not measure (constant on
+            # it): an evaluation on the full data may.
+            if not (entry.get("verified") or entry.get("unmeasured")) or entry.get("deleted"):
                 continue
             codes, missing = {}, []
             # the sources it reads, and those its aggregates summarise
@@ -217,7 +221,10 @@ def base_model_card(ws: Workspace, top: int = 100) -> dict[str, Any] | None:
             "best_iteration": base.get("best_iteration"), "splits": splits,
             "gini": {s: base.get(f"adj_gini_{s}") for s in splits},
             "capture": {p: {s: base.get(f"capture_{p}_{s}") for s in splits} for p in percents},
-            "metrics": {m: {s: base.get(f"{m}_{s}") for s in splits} for m in _metric_names(done)},
+            # base's value of each metric the comparison kept (accuracy's raw values
+            # stay out of it unless analysis.include_accuracy)
+            "metrics": {m: {s: base.get(f"{m}_{s}") for s in splits} for m in _metric_names(done)
+                        if any(f"{m}_{s}" in base for s in splits)},
             "family": done.get("family") or "xgboost",
             "data": rows, "drivers": drivers,
             "params": ({"max_depth": ws.cfg.model.params.get("max_depth"),
@@ -228,6 +235,17 @@ def base_model_card(ws: Workspace, top: int = 100) -> dict[str, Any] | None:
                         if isinstance(v, (int, float, str)) and k != "target_treatment"}),
         })
     return None
+
+
+def _improvement(name: str, gain: float | None, done: dict[str, Any]) -> float | None:
+    """A metric's gain as an improvement: an older evaluation stored the plain
+    difference (variant - base), so a metric where lower is better is turned round."""
+    from validation import plugins
+
+    if gain is None or done.get("gains_improve"):
+        return gain
+    entry = plugins.METRICS.get(name)
+    return -gain if entry is not None and not entry.higher_is_better else gain
 
 
 def _metric_names(done: dict[str, Any]) -> list[str]:
@@ -266,6 +284,8 @@ def evaluation_results(ws: Workspace) -> list[dict[str, Any]]:
         trained = {r["variant"] for r in done.get("comparison") or []}
         means = done.get("mean_scores") or {}
         shap_ranks = _shap_table(done)
+        # Accuracy's gain, read from the report when the evaluation did not keep it.
+        accuracy = {} if "accuracy" in _metric_names(done) else _accuracy_gains(done)
         for r in [*(done.get("comparison") or []), *untrained(summary, done, trained)]:
             variant = r["variant"]
             if variant == "base" or variant in removed:
@@ -295,7 +315,9 @@ def evaluation_results(ws: Workspace) -> list[dict[str, Any]]:
                 "gini_gain": r.get("gini_gain_test"),
                 "capture_gain": {p: r.get(f"capture_gain_{p}_test") for p in percents},
                 # Each further metric's gain over base on test (validation.plugins).
-                "metric_gain": {m: r.get(f"{m}_gain_test") for m in _metric_names(done)},
+                "metric_gain": {**({"accuracy": accuracy[variant]} if variant in accuracy else {}),
+                                **{m: _improvement(m, r.get(f"{m}_gain_test"), done)
+                                   for m in _metric_names(done)}},
                 "shap": (done.get("shap_ranks") or {}).get(variant, []),
                 "verdict": verdict.get("verdict") or r.get("verdict"),
                 "reason": verdict.get("reason") or r.get("reason", ""),
@@ -315,6 +337,21 @@ def evaluation_results(ws: Workspace) -> list[dict[str, Any]]:
                 **stats,
             })
     return rows
+
+
+def _accuracy_gains(done: dict[str, Any]) -> dict[str, float]:
+    """variant -> accuracy's gain over base on test, from the evaluation's report
+    folder - for an evaluation from before accuracy's gain was kept in its results."""
+    path = Path(done.get("output_dir") or "") / "metrics_by_variant_split.csv"
+    if not path.is_file():
+        return {}
+    metrics = pd.read_csv(path)
+    if "accuracy" not in metrics.columns:
+        return {}
+    test = metrics[metrics["split"] == "test"].set_index("variant")["accuracy"]
+    if "base" not in test.index or pd.isna(test["base"]):
+        return {}
+    return {v: float(a - test["base"]) for v, a in test.items() if pd.notna(a)}
 
 
 def _shap_table(done: dict[str, Any]) -> dict[tuple[str, str], int]:
@@ -610,6 +647,9 @@ class Evaluation:
             # The model family, and the registered metrics measured beside Gini and capture.
             "family": cfg.model.family,
             "metric_names": extra_metrics(cfg),
+            # Each metric's gain is its improvement - for an error or a deviation, its
+            # fall; evaluations from before stored the plain difference.
+            "gains_improve": True,
         }
         self.emit("eval_done", **payload)
         return payload
@@ -912,7 +952,8 @@ def main(argv: list[str] | None = None) -> None:
     from agent import at_project_root
 
     ws = Workspace.from_config(load_config(at_project_root(args.config)))
-    keys = [f["key"] for f in feature_pool(ws) if f["run_id"] in args.run] + args.feature
+    keys = [f["key"] for f in feature_pool(ws)
+            if f["run_id"] in args.run and not f.get("unmeasured")] + args.feature
     combos = {}
     for spec in args.combo:
         name, _, members = spec.partition("=")

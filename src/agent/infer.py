@@ -140,7 +140,7 @@ def needed_sources(ws: Workspace) -> dict[str, int]:
     """Each source the verified features read, and how many of them read it - the
     histories the cases must bring."""
     counts: dict[str, int] = {}
-    for f in feature_pool(ws):
+    for f in (f for f in feature_pool(ws) if not f.get("unmeasured")):
         # read directly, or summarised by an aggregate first
         for source in dict.fromkeys([*(f.get("sources") or []),
                                      *(a["source"] for a in (f.get("aggregates") or {}).values())]):

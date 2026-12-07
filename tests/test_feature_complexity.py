@@ -93,11 +93,12 @@ def test_the_counts_group_into_three_levels():
     from agent.complexity import level, over
 
     assert level({"operators": 1, "inputs": 2, "depth": 0, "time_windows": 0}) == "simple"
-    # The pay-to-spend shape: six operations - moderate.
-    assert level({"operators": 6, "inputs": 1, "depth": 1, "time_windows": 1}) == "moderate"
+    # The pay-to-spend shape: six operations - simple; eight - moderate.
+    assert level({"operators": 6, "inputs": 1, "depth": 1, "time_windows": 1}) == "simple"
+    assert level({"operators": 8, "inputs": 1, "depth": 1, "time_windows": 1}) == "moderate"
     # A summary of a by-month aggregate: stacked twice - complex, however short.
     assert level({"operators": 2, "inputs": 1, "depth": 2, "time_windows": 2}) == "complex"
-    assert over({"operators": 6, "inputs": 3, "depth": 0}, "simple") == ["operators 6 > 4", "inputs 3 > 2"]
+    assert over({"operators": 8, "inputs": 3, "depth": 0}, "simple") == ["operators 8 > 6", "inputs 3 > 2"]
     assert over({"operators": 60}, "complex") == []
     ratio = construction('def build(base):\n    out = base[["id"]].copy()\n'
                          '    out["f"] = base["a"] / base["b"]\n    return out\n', ["a", "b"])

@@ -386,6 +386,9 @@ def build(spark, sources, base):
     row = next(r for r in evaluation_results(workspace)
                if r["eval_id"] == evaluation.eval_id and r["variant"] == f"loi__{col_a}")
     assert 0 < row["screen_variable_gini"] <= 1 and row["variable_gini"] is not None
+    # Accuracy's gain always shows; its raw values per split stay out of the table.
+    assert "accuracy_gain_test" in variants[f"loi__{col_a}"] and "accuracy_test" not in variants["base"]
+    assert row["metric_gain"]["accuracy"] is not None and "accuracy_deviation" in row["metric_gain"]
     assert evaluation.events[-1]["event"] == "eval_done"
 
     # A combination by itself: its members get no model alone, and no row says
@@ -546,12 +549,33 @@ def test_a_run_capped_at_simple_refuses_a_feature_above_it_before_it_runs(no_his
     from agent.composer import compose
 
     assert "Feature complexity: up to simple" in compose(session)
-    for source in ("payments", "spends"):
-        assert propose_linkage(session, source, LINK, "event_dt")["ok"]
     attempts = session.attempts
-    reply = screen_feature(session, "pay_to_spend_90d", "d", "L2", PAY_TO_SPEND)
-    assert not reply["ok"] and "it is moderate - this run takes features up to simple" in reply["error"]
-    assert "operators" in reply["error"] and session.attempts == attempts      # nothing spent
+    # Eight operations on three model columns: moderate, above the cap.
+    busy = ('def build(spark, sources, base):\n    out = base[["id"]].copy()\n'
+            '    out["stretch"] = ((base["revolving_bal"] - base["credit_limit"] * 0.5) / base["income_est"]\n'
+            '                      + (base["revolving_bal"] > base["credit_limit"]) * 2 - 1).clip(-3, 3)\n'
+            '    return out\n')
+    reply = screen_feature(session, "balance_stretch", "d", "L1", busy)
+    assert not reply["ok"] and "it is moderate - this run takes features up to simple" in reply["error"], reply
+    assert "operators" in reply["error"] and "inputs 3 > 2" in reply["error"]
+    # What to do about each count that is over, not just "simplify".
+    assert "Keep the build to 6 operations" in reply["error"] and "at most 2 data columns" in reply["error"]
+    assert session.attempts == attempts                                         # nothing spent
+    # A by-month aggregate under the cap: warned when it is made, and a feature
+    # rolling it up again is told to use a per-transaction aggregate.
+    from agent.tools.aggregate import define_aggregate
+
+    assert propose_linkage(session, "spends", LINK, "event_dt")["ok"]
+    made = define_aggregate(session, "spends_by_month", "spends", "month", "monthly spend",
+                            BY_MONTH, key="customer_id")
+    assert made["ok"] and "is depth 2 and is refused" in made["warning"]
+    rolled = screen_feature(session, "spend_3m", "d", "L2", (
+        'def build(spark, sources, base):\n'
+        '    m = sources["spends_by_month"]\n'
+        '    s = m.groupby("id")["spend"].sum()\n'
+        '    return base[["id"]].assign(spend_3m=base["id"].map(s))\n'))
+    assert not rolled["ok"] and "It rolls `spends_by_month`" in rolled["error"]
+    assert 'define_aggregate(period="transaction"' in rolled["error"]
 
 
 SPEC = """# Early cures
@@ -1825,7 +1849,6 @@ def test_the_preliminary_results_set_a_pool_feature_on_the_cases_against_non_cas
     workspace = no_history
     tc = workspace.cfg.discovery.additional_data.target_cases
     monkeypatch.setattr(tc, "compare", ["bureau_score", "not_a_column"])
-    monkeypatch.setattr(tc, "negatives", 300)
     session = _session(workspace, "payments vs spend", params=RunParams(K=1))
     for source in ("payments", "spends"):
         assert propose_linkage(session, source, LINK, "event_dt")["ok"]
@@ -1837,9 +1860,11 @@ def test_the_preliminary_results_set_a_pool_feature_on_the_cases_against_non_cas
     # No evaluation: the feature is computed on the cases, the negatives are the screen's.
     out = preliminary(workspace, [key], bin_days=60)
     assert [f["column"] for f in out["features"]] == ["pay_to_spend_90d"]
-    assert out["groups"]["positive"] == 24 and 0 < out["groups"]["negative"] <= 300
+    # Paired: as many non-cases as cases.
+    assert out["groups"]["positive"] == 24 and out["groups"]["negative"] == 24
     assert out["compare"] == ["bureau_score"] and any("not_a_column" in n for n in out["notes"])
-    assert any("last row" in n for n in out["notes"])                   # no event column set
+    assert out["event"] == "the last row of each case"                  # no event column: the default
+    assert not any("event_column" in n for n in out["notes"])
     kept = list((Path(workspace.cfg.agent.run_dir) / "preliminary" / "cases").glob("*.parquet"))
     assert len(kept) == 1                                               # kept for the next call
     # Statistics per series: every registered one, the cases at their last row vs the non-cases.
@@ -1860,10 +1885,26 @@ def test_the_preliminary_results_set_a_pool_feature_on_the_cases_against_non_cas
     # Single timelines on both sides, for a case beside a non-case; none is a case.
     positive, negative = out["timelines"]["positive"], out["timelines"]["negative"]
     assert len(positive) == 24 and positive["900000"][-1]["days"] == 0
-    assert negative and not set(negative) & set(positive)
+    assert len(negative) == 24 and not set(negative) & set(positive)
+    # Each case beside a non-case - the pairs the two-case view steps through.
+    assert len(out["pairs"]) == 24 and {p[0] for p in out["pairs"]} == set(positive)
+    assert {p[1] for p in out["pairs"]} == set(negative)
     assert all(r["days"] >= 0 for rows in negative.values() for r in rows)
     again = preliminary(workspace, [key], bin_days=60)                  # from what was kept
     assert again["stats"] == out["stats"]
+    # Compared with any numeric column of the dataset, chosen per call.
+    assert {"bureau_score", "utilization"} <= set(out["compare_choices"])
+    assert "pay_to_spend_90d" not in out["compare_choices"] and "id" not in out["compare_choices"]
+    other = preliminary(workspace, [key], bin_days=60, compare=["utilization"])
+    assert other["compare"] == ["utilization"] and "utilization" in other["stats"]
+    assert "bureau_score" not in other["stats"]
+    # Resampled: other non-cases, as many, still none a case; the same seed draws the same.
+    drawn = preliminary(workspace, [key], bin_days=60, seed=7)
+    assert len(drawn["timelines"]["negative"]) == 24 and drawn["seed"] == 7
+    assert set(drawn["timelines"]["negative"]) != set(negative)
+    assert not set(drawn["timelines"]["negative"]) & set(positive)
+    assert set(preliminary(workspace, [key], bin_days=60, seed=7)["timelines"]["negative"]) == \
+        set(drawn["timelines"]["negative"])
 
 
 def test_inference_scores_the_target_cases_with_base_and_the_variant(no_history):
@@ -2159,6 +2200,40 @@ def test_a_probe_reads_the_runs_aggregates_and_a_script_that_does_not_parse_cost
                          'def build(spark, sources, base):\n    return base[["id"]].assign(x="a)\n')
     assert not cut["ok"] and "does not parse" in cut["error"] and "line 2" in cut["error"]
     assert session.attempts == attempts
+
+
+def test_a_failed_script_shows_its_error_head_and_the_fix_for_a_known_mistake(no_history):
+    session = _session(no_history, "errors", params=RunParams(K=3))
+    # A KeyError listing every id: its type and the script's line still show.
+    huge = screen_feature(session, "lookup", "d", "L1", (
+        'def build(spark, sources, base):\n'
+        '    s = base.set_index("id")["credit_limit"]\n'
+        '    keys = (base["id"] + "_x").tolist()\n'
+        '    return base[["id"]].assign(lookup=s.loc[keys].values)\n'))
+    assert "line 4:" in huge.get("reason", ""), huge
+    assert "KeyError" in huge["reason"]
+    assert "characters) …" in huge["reason"] and len(huge["reason"]) < 800
+    assert ".reindex" in huge.get("fix", ""), huge["reason"]
+    # A boolean mask where groupby wants a column: the fix says how to count.
+    mask = screen_feature(session, "high_util_count", "d", "L1", (
+        'def build(spark, sources, base):\n'
+        '    n = base.groupby("id")[base["utilization"] > 0.9].sum()\n'
+        '    return base[["id"]].assign(high_util_count=base["id"].map(n))\n'))
+    assert "assign(hit=mask)" in mask["fix"]
+    # A flag no row reaches: constant - and the reply says what the column holds.
+    session.failed_streak = 0                     # as after the probe the gate asks for
+    never = screen_feature(session, "over_limit_5x", "d", "L1", (
+        'def build(spark, sources, base):\n'
+        '    return base[["id"]].assign(over_limit_5x=(base["utilization"] > 5).astype(float))\n'))
+    assert never.get("reason", "").startswith("every screen row has the same value"), never
+    assert set(never["inputs"]) == {"base.utilization"} and " to " in never["inputs"]["base.utilization"]
+    # Not a failure: the sample may just hold no such row. Kept for an evaluation,
+    # not verified, not counted toward the target.
+    from agent.evaluate import feature_pool
+
+    assert "Kept as unmeasured" in never["reason"] and not never["verified"]
+    kept = [f for f in feature_pool(no_history) if f["name"] == "over_limit_5x"]
+    assert len(kept) == 1 and kept[0]["unmeasured"] and session.results() == 0
 
 
 def test_an_aggregate_summarises_a_source_before_it_is_joined(no_history):

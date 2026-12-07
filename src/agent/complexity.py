@@ -45,8 +45,8 @@ from typing import Any, Iterable
 __all__ = ["construction", "KINDS", "LEVELS", "choices", "level", "over", "describe_levels"]
 
 # Each level's limits, inclusive; a feature over the moderate ones is complex.
-LIMITS = {"simple": {"depth": 1, "operators": 4, "inputs": 2, "time_windows": 1},
-          "moderate": {"depth": 1, "operators": 10, "inputs": 4, "time_windows": 2}}
+LIMITS = {"simple": {"depth": 1, "operators": 6, "inputs": 2, "time_windows": 1},
+          "moderate": {"depth": 1, "operators": 15, "inputs": 4, "time_windows": 2}}
 LEVELS = ("simple", "moderate", "complex")
 _WORDS = {"depth": "stacked aggregation", "operators": "operations", "inputs": "input columns",
           "time_windows": "time windows"}

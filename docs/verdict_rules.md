@@ -8,8 +8,13 @@ order or a default is written here in the same commit.**
 
 The screen on Discover is a different, earlier check: a feature is *verified* there
 on the screen sample, against `agent.screen_metrics` (docs/usecase_setup.md, "What
-the screen gates on"). The verdict judges the verified features again on the full
-splits.
+the screen gates on"). The verdict judges the features picked for an evaluation
+on the full splits: verified ones, and **unmeasured** ones - features with one
+value (or none) on every screen row. The screen is a sample, so a rare condition
+may meet none of its rows and still occur in the full data; such a feature is not
+verified and does not count toward a run's target, but it stays in the pool
+("unmeasured on sample") for an evaluation to judge. If it is constant on the full
+data too, gate 1 or 2 fails it.
 
 ## The four gates, in order
 

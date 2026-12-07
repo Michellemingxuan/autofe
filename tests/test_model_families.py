@@ -252,13 +252,46 @@ def test_ugboost_measures_and_screens_on_the_aida_metrics_by_default():
 
     ugb = Config.from_dict({"model": {"task": "regression", "family": "ugboost"}})
     aida = ["aida_gini", "aida_accuracy", "aida_accuracy_deviation"]
-    assert plugins.default_metrics(ugb) == aida and extra_metrics(ugb) == aida
+    # Accuracy's gain always shows, beside the family's metrics.
+    assert plugins.default_metrics(ugb) == aida and extra_metrics(ugb) == ["accuracy", *aida]
     assert set(aida) <= set(plugins.metrics_for("regression", "ugboost"))
     assert plugins.improvement("aida_accuracy_deviation", 0.3, 0.2) > 0        # lower is better
     own = Config.from_dict({"model": {"task": "regression", "family": "ugboost"},
                             "analysis": {"metrics": ["aida_gini"]}})
     # The verdict's metrics (the screen's: aida) are measured too, whatever the page lists.
-    assert extra_metrics(own) == ["aida_gini", "aida_accuracy", "aida_accuracy_deviation"]
+    assert extra_metrics(own) == ["accuracy", "aida_gini", "aida_accuracy", "aida_accuracy_deviation"]
     xgb = Config.from_dict({"model": {"task": "regression"}})
     assert plugins.default_metrics(xgb) is None
     assert not set(aida) & set(plugins.metrics_for("regression", "xgboost")) and "rmse" in extra_metrics(xgb)
+
+
+def test_accuracy_deviation_does_not_punish_a_model_that_ranks_better():
+    """The same small miss in every decile reads as even, however well the model
+    ranks - a better model empties the low deciles, and a miss scaled by each
+    decile's own rate would blow up there. One decile badly off reads as uneven."""
+    from validation.metrics import calc_accuracy_deviation
+
+    rng = np.random.default_rng(1)
+    risk = rng.normal(size=20000)
+    y = (rng.random(20000) < 1 / (1 + np.exp(-(risk * 2 - 3)))).astype(float)
+    even, uneven = [], []
+    for w in (0.3, 0.9):                                      # weak and strong ranking
+        s = w * risk + np.sqrt(1 - w * w) * rng.normal(size=20000)
+        df = pd.DataFrame({"y": y, "s": s})
+        df["bin"] = pd.qcut(df["s"].rank(method="first"), 10, labels=False)
+        df["p"] = df.groupby("bin")["y"].transform("mean") + 0.005 + df["s"] * 1e-6
+        even.append(calc_accuracy_deviation(df, "y", "p"))
+        uneven.append(calc_accuracy_deviation(df.assign(p=df["p"] + (df["bin"] == 9) * 0.05), "y", "p"))
+    assert max(even) < 0.01 and min(uneven) > 0.1
+
+
+def test_an_older_evaluation_gets_accuracys_gain_from_its_report(tmp_path):
+    """Evaluations from before accuracy's gain was kept: it is read back from the
+    per-split metrics the report wrote."""
+    from agent.evaluate import _accuracy_gains
+
+    pd.DataFrame({"variant": ["base", "base", "loi__f"], "split": ["test", "valid", "test"],
+                  "accuracy": [0.80, 0.70, 0.85]}).to_csv(tmp_path / "metrics_by_variant_split.csv", index=False)
+    gains = _accuracy_gains({"output_dir": str(tmp_path)})
+    assert gains["base"] == 0 and abs(gains["loi__f"] - 0.05) < 1e-9
+    assert _accuracy_gains({"output_dir": str(tmp_path / "none")}) == {}

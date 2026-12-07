@@ -111,8 +111,55 @@ def brief_error(error: str | None) -> str | None:
         if match and re.search(r"/code/[^/]+\.py$", match.group(1)):   # the agent's own script
             source = rows[i + 1].strip() if i + 1 < len(rows) and not _FRAME.match(rows[i + 1]) else ""
             lines.append(f"line {match.group(2)}: {source}")
-    last = [row for row in rows if row.strip()][-1].strip()
+    # The error itself: from its "SomeError:" line to the end - a message may span
+    # lines - cut to its start when it is long (a KeyError can list thousands of ids).
+    rows = [row for row in rows if row.strip()]
+    start = max((i for i, row in enumerate(rows) if _ERROR_HEAD.match(row)), default=len(rows) - 1)
+    last = " ".join(row.strip() for row in rows[start:])
+    if len(last) > ERROR_CHARS:
+        cut = len(last) - ERROR_CHARS
+        last = f"{last[:ERROR_CHARS - 100]} … ({cut:,} characters) … {last[-100:]}"
     return "\n".join([*lines, last])
+
+
+ERROR_CHARS = 400
+_ERROR_HEAD = re.compile(r"^[A-Za-z_][\w.]*(Error|Exception|Warning|Interrupt|Exit)\b")
+
+# Mistakes the agent makes again and again, by what the error says: the fix in a line.
+_PITFALLS = [
+    (re.compile(r"KeyError: '(as_of|id|event_dt|customer_id)'"),
+     "Merging two frames that both carry `{0}` renames it `{0}_x` / `{0}_y`. Merge on it too - "
+     "e.g. on=['id', 'as_of', 'event_dt'] for two monthly aggregates - or drop it from one side "
+     "first."),
+    (re.compile(r"Columns not found: (False|True)"),
+     "`groupby(...)[mask]` takes a column name, not a boolean Series. Count rows that meet a "
+     "condition with df.assign(hit=mask).groupby('id')['hit'].sum()."),
+    (re.compile(r"incompatible index of inserted column"),
+     "A groupby().apply() result is indexed by the group: to put a per-row result back on the "
+     "frame use groupby(...)[col].transform(...); for one value per id, aggregate and map it "
+     "onto base by id."),
+    (re.compile(r"""\[(?:'[^'()]+'(?:, )?)+\] not in index|are in the \[columns\]"""),
+     "A column the frame does not have - `frames` lists the columns each frame has."),
+    (re.compile(r"not in index|are in the \[index\]"),
+     "Some keys are not in the frame's index - .loc[...] on keys that may be missing fails. Use "
+     "a merge (how='left') or .reindex(...) instead of .loc with a list."),
+    (re.compile(r"`n` argument must be an integer"),
+     "Date offsets take one integer, not a column. For months between two dates use "
+     "(a.dt.year - b.dt.year) * 12 + (a.dt.month - b.dt.month)."),
+    (re.compile(r"Cannot cast DatetimeArray to dtype datetime64\[M\]"),
+     "pandas has no month dtype: use s.dt.to_period('M') for the month, or "
+     "s.dt.to_period('M').dt.to_timestamp() for its first day."),
+    (re.compile(r"Can only use \.dt accessor"),
+     "The column is not a datetime - pd.to_datetime(...) it first."),
+]
+
+
+def pitfall(error: str | None) -> str | None:
+    """The fix for a mistake the error shows to be a known one, or None."""
+    for pattern, fix in _PITFALLS:
+        if error and (m := pattern.search(error)):
+            return fix.format(*m.groups())
+    return None
 
 
 @dataclass
@@ -139,6 +186,8 @@ class CodeResult:
             value = getattr(self, key)
             if value:
                 out["error" if key == "short_error" else key] = value
+        if not self.ok and (fix := pitfall(self.error)):
+            out["fix"] = fix
         out.update(self.extras)
         return out
 

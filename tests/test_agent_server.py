@@ -179,7 +179,7 @@ def test_setup_validates_before_it_saves(env):
     view = client.get("/api/setup").get_json()
     assert [b["key"] for b in view["blocks"]] == ["task", "model_folder", "model", "shots", "context", "folder",
                                                  "additional", "scope", "evaluation", "warehouse",
-                                                 "cases_folder", "target_cases", "preliminary"]
+                                                 "cases_folder", "target_cases"]
     # The cases' datasets follow the additional data: one each, by default its own
     # file name in the cases' folder.
     histories = {f["label"]: f for b in view["blocks"] for f in b["fields"] if f.get("section") == "Histories"}
@@ -505,15 +505,12 @@ def test_evaluation_settings_are_typed_and_checked(env):
     ok = client.post("/api/setup", json={"values": {
         "model.params": "eta: 0.1\nmax_depth: 4\n", "analysis.capture_rate_percents": "0.2, 0.05",
         "analysis.shap.enabled": False, "run.gates": "enforce", "model.task": "binary",
-        "discovery.additional_data.target_cases.compare": "bureau_score, util_score",
-        "discovery.additional_data.target_cases.event_column": "",
         "agent.warehouse.splits": "train: p.d.train\ntest: p.d.oot", "agent.warehouse.max_gb": ""}})
     assert ok.status_code == 200, ok.get_json()
     fields = {f["key"]: f["value"] for b in ok.get_json()["blocks"] for f in b["fields"]}
     assert fields["model.params"] == "eta: 0.1\nmax_depth: 4"       # the whole mapping, as YAML
     assert fields["analysis.capture_rate_percents"] == [0.2, 0.05]
     assert fields["run.gates"] == "enforce"
-    assert fields["discovery.additional_data.target_cases.compare"] == ["bureau_score", "util_score"]
     assert fields["agent.warehouse.splits"] == "train: p.d.train\ntest: p.d.oot"
     assert client.post("/api/setup", json={"values": {"run.gates": "sometimes"}}).status_code == 400
     assert client.post("/api/setup", json={"values": {"model.family": "lightgbm"}}).status_code == 400

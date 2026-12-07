@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, type JobKind } from '../api'
+import { api, usePolled, type JobKind } from '../api'
 import type { ApprovalCard, CodeCard, DataRequest, RunView, Step, TraceItem } from '../types'
 import { ConfirmButton } from './ConfirmButton'
 import { ToolChips } from './ToolChips'
@@ -38,6 +38,11 @@ export function Trace({ jobKind, jobId, view, jumpTo = null, onInView, onDeleteI
 }) {
   const scroller = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
+  // The metrics' labels, for the gains a screened feature shows.
+  const [plugins] = usePolled(api.plugins, [], 300000)
+  const labels: Record<string, string> = {
+    ...Object.fromEntries((plugins?.metrics ?? []).map((m) => [m.name, m.label])),
+    adj_gini: 'Gini', capture: 'capture' }
   const [toggled, setToggled] = useState<Record<number, boolean>>({})
 
   const lastId = view.steps.length ? view.steps[view.steps.length - 1].id : -1
@@ -84,7 +89,7 @@ export function Trace({ jobKind, jobId, view, jumpTo = null, onInView, onDeleteI
         {view.steps.length === 0 && <div className={s.empty}>Waiting for the agent…</div>}
         {view.steps.map((step) => (
           <StepCard key={step.id} step={step} job={{ kind: jobKind, id: jobId }} open={isOpen(step)}
-                    l3={l3} requests={view.requests}
+                    l3={l3} requests={view.requests} labels={labels}
                     onDeleteIntent={view.status === 'done' ? onDeleteIntent : undefined}
                     onToggle={() => setToggled((t) => ({ ...t, [step.id]: !isOpen(step) }))} />
         ))}
@@ -106,10 +111,26 @@ function stepSummary(step: Step): string {
 
 type Job = { kind: JobKind; id: string }
 
-function StepCard({ step, job, open, onToggle, onDeleteIntent, l3 = false, requests = [] }: {
+/** A screened feature's gains on the run's own screening metrics (for an error, its
+ *  fall); a run from before they were recorded shows Gini and capture. */
+function gainsText(row: NonNullable<Step['row']>, labels: Record<string, string>): string {
+  // Stopped before the fit - a copy of a model column, no values, a failed script:
+  // nothing was scored, and the reason below says why.
+  if (row.unmeasured) return 'constant on the sample'
+  if (row.delta == null && !Object.values(row.gains ?? {}).some((g) => g != null)) return 'not fitted'
+  const gains = Object.entries(row.gains ?? {})
+  if (gains.length) {
+    return gains.every(([, g]) => g == null) ? 'no score'
+      : gains.map(([m, g]) => `${labels[m] ?? m} Δ ${g == null ? 'n/a' : signed(g)}`).join(' · ')
+  }
+  if (row.delta == null) return 'no score'
+  return `Gini Δ ${signed(row.delta)}` + (row.capture_gain != null ? ` · capture Δ ${signed(row.capture_gain)}` : '')
+}
+
+function StepCard({ step, job, open, onToggle, onDeleteIntent, l3 = false, requests = [], labels = {} }: {
   step: Step; job: Job; open: boolean; onToggle: () => void
   onDeleteIntent?: (name: string) => Promise<unknown>
-  l3?: boolean; requests?: DataRequest[]
+  l3?: boolean; requests?: DataRequest[]; labels?: Record<string, string>
 }) {
   if (l3) return <L3StepCard step={step} job={job} open={open} onToggle={onToggle} requests={requests} />
   const label = step.kind === 'intent' && step.row
@@ -141,12 +162,10 @@ function StepCard({ step, job, open, onToggle, onDeleteIntent, l3 = false, reque
             <div className={`${s.result} ${step.row.verified ? s.resultOk : s.resultNo}`}>
               <div className={s.resultTop}>
                 <span className={s.resultName}>{step.row.name}</span>
-                <span className={s.resultDelta}>
-                  {step.row.delta == null ? 'no score' : `Gini Δ ${signed(step.row.delta)}`}
-                  {step.row.capture_gain != null && ` · capture Δ ${signed(step.row.capture_gain)}`}
-                </span>
+                <span className={s.resultDelta}>{gainsText(step.row, labels)}</span>
                 <span className={s.resultVerdict}>
-                  {step.row.deleted ? 'removed from pool' : step.row.verified ? 'verified' : 'not verified'}
+                  {step.row.deleted ? 'removed from pool' : step.row.verified ? 'verified'
+                    : step.row.unmeasured ? 'unmeasured on sample' : 'not verified'}
                 </span>
                 {step.row.verified && !step.row.deleted && onDeleteIntent && (
                   <ConfirmButton tone="dark" label="Remove from pool" confirm="Remove this intent?"

@@ -171,7 +171,9 @@ def complexity(session: Session) -> str:
     if cap == "complex":
         return ""
     return (f"\n* Feature complexity: up to {cap} - a feature above it is refused before it "
-            f"runs ({describe_levels(cap)}; depth 1 is one aggregation of events).")
+            f"runs ({describe_levels(cap)}; depth 1 is one aggregation of events). See "
+            "\"A complexity cap\" in the feature skill: do the work in a per-transaction "
+            "aggregate, and roll no by-period aggregate up again.")
 
 
 def scopes(ws: Any) -> str:

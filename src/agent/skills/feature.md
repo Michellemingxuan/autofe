@@ -120,6 +120,48 @@ around it:
   to the model (a non-monotone shape, or with other columns), so judge by the
   screen's gain.
 
+## A complexity cap
+
+A run may cap how complex a feature is (the brief says so: "Feature complexity:
+up to simple"). The level is counted from your build script before it runs; one
+above the cap is refused - no attempt spent, but a turn lost - with the counts
+that are over ("depth 2 > 1, operators 8 > 6"). Write within it from the start.
+
+What is counted in the build script:
+* **operators** - arithmetic (`+ - * /`, `abs`, `round`), comparisons and masks
+  (`>`, `&`, `isna`), conditionals (`where`, `clip`, `between`, `isin`),
+  aggregations (`sum`, `mean`, `count`, `max`, `nunique`, `tail`) and transforms
+  (`log`, `rank`, `diff`, `shift`, `rolling`). Plumbing is free: `merge`, `join`,
+  `groupby`, `set_index`, `map`, `rename`, `fillna`, `copy`.
+* **inputs** - the distinct data columns read (the id, `as_of` and time columns
+  are not counted).
+* **depth** - aggregations stacked: 0 row-wise; 1 for one summary of events (a
+  groupby over a source's events, or reading a per-transaction aggregate); 2
+  for a by-day/week/month aggregate grouped again.
+* **time windows** - distinct day counts (`Timedelta(days=90)`, `window_days`,
+  `rolling(3)`).
+
+| Level | depth | operators | inputs | windows |
+|---|---|---|---|---|
+| simple | ≤ 1 | ≤ 6 | ≤ 2 | ≤ 1 |
+| moderate | ≤ 2 | ≤ 15 | ≤ 4 | ≤ 2 |
+
+How to stay within a cap of simple or moderate:
+* **Put the work in a per-transaction aggregate.** `define_aggregate(period=
+  "transaction", window_days=N)` does the grouping and the sums in its own code,
+  which is not counted against the feature; the build then maps one or two of
+  its columns onto `base` - a ratio is one operator, depth 1, one window.
+* **No by-period aggregate rolled up again**: `sources["<x>_by_month"]` grouped
+  by id is depth 2. Under these caps use a per-transaction aggregate with the
+  window instead; keep trends and volatility over months for an uncapped run.
+* **One idea per feature**: one ratio, one share, one count, one recency - not a
+  ratio of two windowed ratios behind a threshold.
+* L1 under simple: one ratio, difference or threshold of at most two model
+  columns.
+
+When an idea cannot be written within the cap, say so and move to another idea -
+do not resend it trimmed until it no longer measures what it was for.
+
 ## The contract
 
 `screen_feature(name, description, level, code, idea, differs)` runs your
@@ -198,6 +240,13 @@ def build(spark, sources, base):
     out["<feature>"] = out["<id>"].map(gap)
     return out
 ```
+
+Two frames that both carry a column - every linked source and aggregate has
+`<id>`, `as_of` and its key - merged on fewer than all of them get `as_of_x` and
+`as_of_y`, and `m["as_of"]` fails. Select the columns first, as above (`as_of`
+from one side only), or merge on `["<id>", "as_of", "<event_date>"]`. Count
+the rows meeting a condition with `df.assign(hit=cond).groupby("<id>")["hit"].sum()`
+- `groupby(...)[cond]` takes a column name, not a mask.
 
 A loop over a handful of fixed things - your own list of windows, of
 categories, of columns - is fine: `for days in (30, 90, 180):` builds three

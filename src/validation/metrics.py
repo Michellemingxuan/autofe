@@ -53,17 +53,21 @@ def calc_accuracy(df: pd.DataFrame, true_var: str, pred_var: str, k: int = 10) -
 
 
 @metric("accuracy_deviation", label="Accuracy deviation", higher_is_better=False,
-        help="How unevenly accurate the model is across score deciles: the standard deviation "
-             "of each decile's accuracy (1 - |mean predicted - mean actual| / |mean actual|) "
+        help="How unevenly the model's error is spread across score deciles: the standard "
+             "deviation of each decile's |mean predicted - mean actual|, over the mean actual "
              "- lower is better")
 def _accuracy_deviation(df: pd.DataFrame, true_var: str, pred_var: str) -> float:
     return calc_accuracy_deviation(df, true_var, pred_var)
 
 
 def calc_accuracy_deviation(df: pd.DataFrame, true_var: str, pred_var: str, k: int = 10) -> float:
-    """The spread of the per-bin accuracy behind calc_accuracy: the same k bins by
-    score, each bin's 1 - |mean predicted - mean actual| / |mean actual|, and their
-    standard deviation. A bin whose actual mean is 0 has no accuracy and is left out."""
+    """The spread of the error behind calc_accuracy: the same k bins by score, each
+    bin's |mean predicted - mean actual| over the mean |actual| of the bins - so
+    accuracy is 1 minus their mean, and this is their standard deviation.
+
+    Each bin's error is scaled by the overall mean, not by its own: scaled by its
+    own, a low-risk bin's tiny actual rate turns a small miss into a huge share, and
+    a model that ranks better - emptier low bins - would read as less even."""
     df = df.loc[~((df[true_var].isnull()) | (df[true_var] == MISSING_SENTINEL))]
     n = len(df)
     if n == 0:
@@ -71,11 +75,10 @@ def calc_accuracy_deviation(df: pd.DataFrame, true_var: str, pred_var: str, k: i
     y = df.sort_values(pred_var, ascending=False)
     grp = np.floor(k * np.arange(n) / n).astype(int)
     z = y[[pred_var, true_var]].groupby(grp).mean()
-    z = z[z[true_var] != 0]
-    if len(z) < 2:
+    scale = z[true_var].abs().mean()
+    if len(z) < 2 or scale == 0:
         return float("nan")
-    per_bin = 1 - (z[pred_var] - z[true_var]).abs() / z[true_var].abs()
-    return float(per_bin.std(ddof=0))
+    return float(((z[pred_var] - z[true_var]).abs() / scale).std(ddof=0))
 
 
 # Errors of an amount: for a regression (a balance, a ugboost model's target).

@@ -39,16 +39,17 @@ limits a feature keeps (`LIMITS`, each inclusive):
 
 | Level | depth | operators | inputs | time windows |
 |---|---|---|---|---|
-| simple | ≤ 1 | ≤ 4 | ≤ 2 | ≤ 1 |
-| moderate | ≤ 1 | ≤ 10 | ≤ 4 | ≤ 2 |
+| simple | ≤ 1 | ≤ 6 | ≤ 2 | ≤ 1 |
+| moderate | ≤ 1 | ≤ 15 | ≤ 4 | ≤ 2 |
 | complex | anything more | | | |
 
-The L1 ratio is simple, `PAY_TO_SPEND` (six operators) moderate, and the monthly
-trend (depth 2) complex. Discover offers a cap per run - Simple, Up to moderate,
+The L1 ratio and `PAY_TO_SPEND` (six operators) are simple, and the monthly trend
+(depth 2) is complex. The operator limits were loosened from 4 and 10 after real
+runs, where the agent's ordinary features had 5-18 operators. Discover offers a cap per run - Simple, Up to moderate,
 Any (`RunParams.max_complexity`; the default is `agent.max_complexity`, unset: no
 limit). With a cap, the agent's brief states the limits, and `screen_feature`
 refuses a feature above them before anything runs, naming the counts that are
-over ("operators 6 > 4"); no attempt is spent. The trace shows each screened
+over ("operators 8 > 6"); no attempt is spent. The trace shows each screened
 feature's level.
 
 ### The counts

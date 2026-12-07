@@ -78,7 +78,7 @@ The contract, page by page (``web/src/api.ts`` calls exactly these;
                                               (scored when the evaluation ends)
    POST   /api/inferences         {eval_id}   score the target cases with its every model
    GET    /api/inferences/<id>                how it went, its summaries, every case's scores
-   POST   /api/preliminary        {keys, bin, window}
+   POST   /api/preliminary        {keys, bin, window, compare, seed}
                                               pool features on the target cases against
                                               non-cases: group statistics, curves over the
                                               days before the event, single timelines
@@ -1018,7 +1018,10 @@ def create_app(config_path: str, static_dir: str | None = None,
         try:
             return jsonify(preliminary(ctx["ws"], list(body.get("keys") or []),
                                        bin_days=max(1, int(body.get("bin") or 30)),
-                                       window=max(1, int(body.get("window") or 365))))
+                                       window=max(1, int(body.get("window") or 365)),
+                                       compare=(None if body.get("compare") is None
+                                                else [str(c) for c in body["compare"]]),
+                                       seed=int(body.get("seed") or 0)))
         except ValueError as exc:
             return error(str(exc))
 

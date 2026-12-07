@@ -40,7 +40,7 @@ from agent.board import idea_for, idea_of, order_ideas, round_board, session_ide
 from agent.aggregates import linkage_time_column
 from agent.checks import code_fingerprint, model_checks, nearest_meaning
 from agent.complexity import LEVELS as COMPLEXITY, construction, over as over_cap
-from agent.execution import check_code, check_loops
+from agent.execution import check_code, check_loops, pitfall
 from agent.memory import earlier_features, save_values, same_feature
 from agent.model_history import history_of
 from agent.session import FEATURE_LEVELS, Session
@@ -119,8 +119,8 @@ def screen_feature(session: Session, name: str, description: str, level: str,
     if complexity and COMPLEXITY.index(complexity["level"]) > COMPLEXITY.index(cap):
         return {"ok": False, "error": (
             f"it is {complexity['level']} - this run takes features up to {cap} "
-            f"({', '.join(over_cap(complexity, cap))}). Simplify it: fewer operations, inputs, "
-            "windows or stacked aggregations. Nothing was spent.")}
+            f"({', '.join(over_cap(complexity, cap))}). "
+            + " ".join(_simpler(session, complexity, cap, summarised)) + " Nothing was spent.")}
 
     # C0 - seen before? The code and the meaning, before anything runs.
     seen, seen_note = _seen_before(session, name, description, code, differs)
@@ -148,6 +148,7 @@ def screen_feature(session: Session, name: str, description: str, level: str,
              "delta": None, "base_score": None, "candidate_score": None,
              "capture_gain": None, "gains": {}, "coverage": None, "verified": False, "reason": ""}
 
+    inputs: dict[str, str] = {}
     if not run.ok:
         entry["reason"] = f"script failed: {run.short_error}"
     elif run.feature != name:
@@ -166,8 +167,13 @@ def screen_feature(session: Session, name: str, description: str, level: str,
         # C1 and C2 - on the built values, before the fit.
         measured, failed = model_checks(ws.screener, values, ws.cfg.agent.checks)
         entry["checks"].update(measured)
-        if (empty := _empty(values, used + summarised)):
+        if (empty := _empty(values, used + summarised, len(ws.screen))):
             entry["reason"] = empty               # a fit on it would say +0.0000, and nothing why
+            # Not a failure: the sample may hold no row the condition meets, the full data
+            # may. Kept - not verified, not counted - for an evaluation to test.
+            entry["unmeasured"] = True
+            # What the columns it reads hold: a threshold no row reaches shows here.
+            inputs = _inputs(session, (complexity or {}).get("input_columns") or [], used + summarised)
         elif failed:
             entry["reason"] = failed
         else:
@@ -198,10 +204,14 @@ def screen_feature(session: Session, name: str, description: str, level: str,
              "checks": {k: v for k, v in entry["checks"].items() if v is not None},
              "gains": entry["gains"], "gates": dict(p.screen_metrics),
              "budget": session.budget()}
+    if inputs:
+        reply["inputs"] = inputs          # what the columns it read hold: a condition no row meets
     if run.ok is False:
         reply["stdout"] = run.stdout
         # The usual cause is a column the frame does not have: show what it had.
         reply["frames"] = _frames(session, used + summarised)
+        if (fix := pitfall(run.error)):
+            reply["fix"] = fix
     if run.elapsed_s and run.elapsed_s > ws.cfg.agent.timeouts.slow_script_s:
         reply["slow"] = (f"the script took {run.elapsed_s:.0f}s on {len(ws.screen):,} screen rows - "
                          "it loops over rows or ids. Vectorise: filter, then groupby().agg(); "
@@ -294,6 +304,31 @@ def _history_twin(name: str, description: str, past: list[dict[str, Any]],
     return near if near is not None and limit is not None and overlap >= limit else None
 
 
+def _simpler(session: Session, counts: dict[str, Any], cap: str, summarised: list[str]) -> list[str]:
+    """How to bring a feature under the cap - one step per count that is over."""
+    from agent.complexity import LIMITS
+
+    most, steps = LIMITS[cap], []
+    if counts["depth"] > most["depth"]:
+        rolled = [a for a in summarised if session.aggregates[a].get("period") != "transaction"]
+        steps.append(
+            (f"It rolls {', '.join(f'`{a}`' for a in rolled)} (one row per period) up again - "
+             if rolled else "It groups events twice - ")
+            + "define a per-transaction aggregate instead, define_aggregate(period=\"transaction\", "
+              "window_days=<the window>), whose code does the grouping and sums, and map one of its "
+              "columns onto base.")
+    if counts["operators"] > most["operators"]:
+        steps.append(f"Keep the build to {most['operators']} operations: move the arithmetic "
+                     "into the aggregate's code, which is not counted.")
+    if counts["inputs"] > most["inputs"]:
+        steps.append(f"Read at most {most['inputs']} data columns.")
+    if counts["time_windows"] > most["time_windows"]:
+        steps.append(f"Use at most {most['time_windows']} time window(s) - one comparison of "
+                     "windows is a feature of its own under a looser cap.")
+    steps.append("If the idea cannot be written so, move to another idea.")
+    return steps
+
+
 def _complexity(session: Session, code: str, used: list[str],
                 summarised: list[str]) -> dict[str, Any] | None:
     """The construction counts of a feature (agent.complexity). The columns it could
@@ -367,9 +402,11 @@ def _seen_before(session: Session, name: str, description: str, code: str,
 _EMPTY = "no screen row has a value"
 
 
-def _empty(values: Any, read: list[str]) -> str:
-    """Why a feature cannot be measured, when it has no value or one value on every
-    screen row: what it read reached no screen id, or the script dropped it."""
+def _empty(values: Any, read: list[str], rows: int) -> str:
+    """Why a feature cannot be measured on the screen, when it has no value or one
+    value on every screen row. The screen is a sample: a rare condition may meet no
+    row of it and still occur in the full data - so the feature is kept, unmeasured,
+    for an evaluation; but a common one that meets no row is a mistake."""
     present = pd.Series(values).dropna()
     if present.empty:
         what = _EMPTY
@@ -377,10 +414,55 @@ def _empty(values: Any, read: list[str]) -> str:
         what = f"every screen row has the same value ({present.iloc[0]!r})"
     else:
         return ""
-    return (f"{what} - nothing to measure. "
-            + (f"Probe what {', '.join(read)} gives the screen ids (rows, keys, dates "
-               "against as_of) and what the script keeps of it." if read else
-               "Probe the columns it reads."))
+    return (f"{what} - nothing to measure on the {rows:,} screen rows: what it flags meets fewer "
+            f"than 1 in {rows:,} of them. Kept as unmeasured - not verified and not counted "
+            "toward the target, but an evaluation can test it on the full data. If what it "
+            "measures is rare by design, move on to the next idea. If most customers should "
+            "have a value, it is a mistake: `inputs` shows what the columns it reads hold (a "
+            "threshold no row reaches)"
+            + (f", or probe what {', '.join(read)} gives the screen ids (rows, keys, dates "
+               "against as_of) and what the script keeps of it." if read else "."))
+
+
+def _inputs(session: Session, columns: list[str], read: list[str]) -> dict[str, str]:
+    """The columns a feature read, in numbers - from base and from each source or
+    aggregate it read - so a condition no row meets shows as such: "n_payments:
+    1 to 2, median 1" against a script that asks for 3 or more."""
+    ws = session.ws
+    frames = {"base": ws.screen}
+    for name in read:
+        path = session.linked.get(name) or session.aggregates.get(name, {}).get("path")
+        if path:
+            frames[name] = path
+    out: dict[str, str] = {}
+    for column in columns[:8]:
+        for name, frame in frames.items():
+            try:
+                if isinstance(frame, str):
+                    series = pd.read_parquet(frame, columns=[column])[column]
+                elif column in frame.columns:
+                    series = frame[column]
+                else:
+                    continue
+            except Exception:                     # noqa: BLE001 - not in this one
+                continue
+            out[f"{name}.{column}"] = _describe_values(series)
+            break
+    return out
+
+
+def _describe_values(series: pd.Series) -> str:
+    present = series.dropna()
+    missing = f", {1 - len(present) / max(len(series), 1):.0%} missing" if len(present) < len(series) else ""
+    if present.empty:
+        return "always missing"
+    if pd.api.types.is_bool_dtype(present) or not pd.api.types.is_numeric_dtype(present):
+        top = present.astype(str).value_counts().head(5)
+        return (f"{present.nunique():,} values; most common: "
+                + ", ".join(f"{v} ({n / len(present):.0%})" for v, n in top.items()) + missing)
+    q = present.quantile([0.1, 0.5, 0.9])
+    return (f"{present.min():.4g} to {present.max():.4g}; 10%/50%/90%: "
+            f"{q[0.1]:.4g} / {q[0.5]:.4g} / {q[0.9]:.4g}; zero in {(present == 0).mean():.0%}{missing}")
 
 
 def _empty_reason(entry: dict[str, Any]) -> bool:

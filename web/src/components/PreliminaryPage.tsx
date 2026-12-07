@@ -1,6 +1,6 @@
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { api, usePolled } from '../api'
-import type { CurvePoint, PluginEntry, Preliminary, PreliminarySide, SetupField } from '../types'
+import type { CurvePoint, PluginEntry, Preliminary, PreliminarySide } from '../types'
 import { pct, signed } from './EvalPanel'
 import s from './PreliminaryPage.module.css'
 
@@ -24,29 +24,48 @@ const fmt = (x: number | null | undefined, format: PluginEntry['format'] = 'numb
  * event nears while the non-cases stay level. The statistics are the registered
  * ones: a use case adds its own in its plugins file.
  */
+// What the page shows, kept while the app is open: leaving for another page and
+// coming back finds it as it was.
+const KEPT = new Map<string, unknown>()
+function useKept<T>(key: string, initial: T): [T, (v: T | ((old: T) => T)) => void] {
+  const [value, setValue] = useState<T>(() => (KEPT.has(key) ? (KEPT.get(key) as T) : initial))
+  const set = (v: T | ((old: T) => T)) => setValue((old) => {
+    const next = typeof v === 'function' ? (v as (old: T) => T)(old) : v
+    KEPT.set(key, next)
+    return next
+  })
+  return [value, set]
+}
+
 export function PreliminaryPage() {
   const [pool] = usePolled(api.features, [], 10000)
   const [plugins] = usePolled(api.plugins, [], 60000)
-  const [picked, setPicked] = useState<string[]>([])
-  const [query, setQuery] = useState('')
-  const [bin, setBin] = useState(30)
-  const [reach, setReach] = useState(365)
-  const [asked, setAsked] = useState<string[]>([])     // the features of the result shown
-  const [data, setData] = useState<Preliminary | null>(null)
+  const [picked, setPicked] = useKept<string[]>('picked', [])
+  const [query, setQuery] = useKept('query', '')
+  const [bin, setBin] = useKept('bin', 30)
+  const [reach, setReach] = useKept('reach', 365)
+  const [asked, setAsked] = useKept<string[]>('asked', [])     // the features of the result shown
+  const [compare, setCompare] = useKept<string[] | null>('compare', null)   // null: the config's
+  const [seed, setSeed] = useKept('seed', 0)                     // which non-cases are drawn
+  const [data, setData] = useKept<Preliminary | null>('data', null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const load = (keys: string[]) => {
+  const load = (keys: string[], cmp: string[] | null = compare, draw: number = seed) => {
     if (!keys.length) return
     setBusy(true)
     setError(null)
-    api.preliminary(keys, bin, reach)
-      .then((d) => { setData(d); setAsked(keys) })
+    api.preliminary(keys, bin, reach, cmp, draw)
+      .then((d) => { setData(d); setAsked(keys); setCompare(d.compare) })
       .catch((e) => setError(e.message))
       .finally(() => setBusy(false))
   }
-  // A new bin or window redraws what is shown.
-  useEffect(() => { load(asked) }, [bin, reach])  // eslint-disable-line
+  // A new bin or window redraws what is shown - not coming back to the page.
+  const mounted = useRef(false)
+  useEffect(() => {
+    if (mounted.current) load(asked)
+    mounted.current = true
+  }, [bin, reach])  // eslint-disable-line
 
   const features = pool ?? []
   const q = query.trim().toLowerCase()
@@ -62,11 +81,6 @@ export function PreliminaryPage() {
         <div className={s.headText}>
           <span className={`eyebrow ${s.eyebrow}`}>Step 4 · Evaluate</span>
           <h1 className={s.title}>Preliminary results</h1>
-          <p className={s.desc}>
-            Feature by feature, before any evaluation: pick features from the pool. Each is computed
-            on the target cases and set against non-cases - how it differs between the groups, and
-            whether it reacts as a case's event nears where the scores the cases carry may not.
-          </p>
         </div>
         <div className={s.controls}>
           <label>Bin
@@ -82,7 +96,6 @@ export function PreliminaryPage() {
         </div>
       </header>
       <div className={s.body}>
-        <CaseSettings onApplied={() => load(asked)} />
         <section className={s.card}>
           <div className={s.cardHead}>
             <span className={s.cardTitle}>Features</span>
@@ -118,107 +131,14 @@ export function PreliminaryPage() {
         {error && <div className={s.error}>{error}</div>}
         {data && (
           <>
-            <div className={s.groups}>
-              <span><b>{data.groups.positive}</b> cases · positive</span>
-              <span><b>{data.groups.negative.toLocaleString()}</b> non-cases · negative (screen sample)</span>
-              <span>lined up on <b>{data.event}</b></span>
-            </div>
             {data.notes.map((n) => <div key={n} className={s.note}>{n}</div>)}
             <StatsTable data={data} stats={stats} />
-            <Curves data={data} />
+            <Curves data={data} busy={busy} onCompare={(cmp) => load(asked, cmp)}
+                    onResample={() => { const draw = seed + 1; setSeed(draw); load(asked, compare, draw) }} />
           </>
         )}
       </div>
     </div>
-  )
-}
-
-const EVENT = 'discovery.additional_data.target_cases.event_column'
-const COMPARE = 'discovery.additional_data.target_cases.compare'
-const NEGATIVES = 'discovery.additional_data.target_cases.negatives'
-
-/** The cases' settings for this page - the event they line up on, the scores they
- *  are drawn beside, how many non-cases - chosen from the columns the cases carry. */
-function CaseSettings({ onApplied }: { onApplied: () => void }) {
-  const [setup, refresh] = usePolled(api.setup, [], 60000)
-  const [cases] = usePolled(api.targetCases, [], 60000)
-  const fields = Object.fromEntries((setup?.blocks.find((b) => b.key === 'preliminary')?.fields ?? [])
-    .map((f) => [f.key, f])) as Record<string, SetupField>
-  const [event, setEvent] = useState('')
-  const [compare, setCompare] = useState<string[]>([])
-  const [negatives, setNegatives] = useState('')
-  const [saving, setSaving] = useState(false)
-  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
-  const saved = {
-    event: String(fields[EVENT]?.value ?? ''),
-    compare: (fields[COMPARE]?.value as string[] | undefined) ?? [],
-    negatives: String(fields[NEGATIVES]?.value ?? ''),
-  }
-  useEffect(() => {
-    setEvent(saved.event)
-    setCompare(saved.compare)
-    setNegatives(saved.negatives)
-  }, [setup])  // eslint-disable-line
-  if (!fields[EVENT]) return null
-
-  const columns = cases?.extra_columns ?? []
-  const scores = [...new Set([...columns.filter((c) => c.numeric).map((c) => c.name),
-                              ...saved.compare, ...compare])]
-  const edits: Record<string, unknown> = {}
-  if (event !== saved.event) edits[EVENT] = event
-  if (compare.join() !== saved.compare.join()) edits[COMPARE] = compare
-  if (negatives !== saved.negatives) edits[NEGATIVES] = Number(negatives)
-  const apply = async () => {
-    setSaving(true)
-    setMessage(null)
-    try {
-      await api.applySetup(edits)
-      setMessage({ ok: true, text: 'Saved' })
-      refresh()
-      onApplied()
-    } catch (e: any) {
-      setMessage({ ok: false, text: e.message })
-    } finally {
-      setSaving(false)
-    }
-  }
-  return (
-    <section className={s.card}>
-      <div className={s.cardHead}>
-        <span className={s.cardTitle}>Cases</span>
-        {cases && !cases.error && <span className={s.meta}>{cases.cases} target cases</span>}
-      </div>
-      <div className={s.settings}>
-        <label title={fields[EVENT].help}>Event date
-          <select value={event} onChange={(e) => setEvent(e.target.value)}>
-            <option value="">each case's last row</option>
-            {columns.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
-            {event && !columns.some((c) => c.name === event) && <option value={event}>{event}</option>}
-          </select>
-        </label>
-        <label title={fields[NEGATIVES].help}>Non-cases sampled
-          <input type="number" min={10} step={100} value={negatives}
-                 onChange={(e) => setNegatives(e.target.value)} />
-        </label>
-      </div>
-      <div className={s.settings} title={fields[COMPARE].help}>
-        <span className={s.settingLabel}>Comparison scores</span>
-        {scores.length
-          ? scores.map((c) => (
-            <label key={c} className={`${s.scoreChip} ${compare.includes(c) ? s.scoreOn : ''}`}>
-              <input type="checkbox" checked={compare.includes(c)}
-                     onChange={() => setCompare(compare.includes(c) ? compare.filter((x) => x !== c) : [...compare, c])} />
-              {c}
-            </label>
-          ))
-          : <span className={s.meta}>the cases carry no column beyond the model's</span>}
-      </div>
-      <div className={s.pickActions}>
-        <button className="btn primary" disabled={saving || !Object.keys(edits).length} onClick={apply}>
-          {saving ? 'Saving…' : 'Apply'}</button>
-        {message && <span className={message.ok ? s.meta : s.error}>{message.text}</span>}
-      </div>
-    </section>
   )
 }
 
@@ -299,29 +219,43 @@ function StatsTable({ data, stats }: { data: Preliminary; stats: PluginEntry[] }
 type Point = { days: number; y: number | null; lo: number | null; hi: number | null }
 type Line = { name: string; colour: string; pts: Point[] }
 
-function Curves({ data }: { data: Preliminary }) {
+function Curves({ data, busy, onCompare, onResample }: {
+  data: Preliminary; busy: boolean; onCompare: (compare: string[]) => void; onResample: () => void
+}) {
   const columns = data.features.map((f) => f.column)
-  const [feature, setFeature] = useState(columns[0] ?? '')
-  const [compareWith, setCompareWith] = useState<string[]>(data.compare.slice(0, 1))
-  const [normalised, setNormalised] = useState(true)
-  const [mode, setMode] = useState<'groups' | 'cases'>('groups')
-  const positives = Object.keys(data.timelines.positive).sort()
-  const negatives = Object.keys(data.timelines.negative)       // most rows first
-  const [pos, setPos] = useState(positives[0] ?? '')
-  const [neg, setNeg] = useState(negatives[0] ?? '')
+  const all = [...columns, ...data.compare]
+  // A series keeps its colour as others are shown or hidden.
+  const colourOf = (name: string) => COLOURS[Math.max(0, all.indexOf(name)) % COLOURS.length]
+  const [hidden, setHidden] = useKept<string[]>('hidden', [])
+  const [normalised, setNormalised] = useKept('normalised', true)
+  const [mode, setMode] = useKept<'cases' | 'groups'>('mode', 'cases')
+  const [pair, setPair] = useKept('pair', 0)
+  // Which non-case each case is paired with: shuffled on asking, kept with the result.
+  const [order, setOrder] = useKept<number[] | null>('order', null)
+  const [shownData, setShownData] = useKept<Preliminary | null>('shownData', null)
   useEffect(() => {
-    if (!columns.includes(feature)) setFeature(columns[0] ?? '')
-    if (!positives.includes(pos)) setPos(positives[0] ?? '')
-    if (!negatives.includes(neg)) setNeg(negatives[0] ?? '')
+    if (shownData === data) return                      // back on the page: as it was
+    setShownData(data)
+    setPair(0)
+    setOrder(null)
+    setHidden((h) => h.filter((n) => all.includes(n)))
   }, [data])  // eslint-disable-line
-  const others = [...columns.filter((f) => f !== feature), ...data.compare]
-  const shown = [feature, ...compareWith.filter((c) => c !== feature && others.includes(c))].filter(Boolean)
-  // Raw values of different series do not share a scale: one at a time unless normalised.
-  const plotted = normalised ? shown : shown.slice(0, 1)
+  const plotted = all.filter((n) => !hidden.includes(n))
+  const pairs = order ? data.pairs.map(([c], i) => [c, data.pairs[order[i]]?.[1] ?? ''] as [string, string])
+    : data.pairs
+  const [pos, neg] = pairs[pair] ?? ['', '']
+  const shuffle = () => {
+    const next = data.pairs.map((_, i) => i)
+    for (let i = next.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [next[i], next[j]] = [next[j], next[i]]
+    }
+    setOrder(next)
+  }
 
-  // One set of lines per panel - the cases, the non-cases - on one shared axis.
+  // One set of lines per panel - the case, the non-case - on one shared axis.
   const panels = useMemo(() => {
-    const side = (group: PreliminarySide, one: string) => plotted.map((name, i): Line => {
+    const side = (group: PreliminarySide, one: string) => plotted.map((name): Line => {
       const ref = data.negatives[name]
       const z = (v: number | null | undefined) =>
         v == null ? null : normalised ? (ref?.std ? (v - (ref.mean ?? 0)) / ref.std : null) : v
@@ -330,114 +264,121 @@ function Curves({ data }: { data: Preliminary }) {
         : (data.curves[group][name] ?? []).map((p: CurvePoint) => normalised
           ? { days: p.days, y: p.z ?? null, lo: p.z25 ?? null, hi: p.z75 ?? null }
           : { days: p.days, y: p.median ?? null, lo: p.q25 ?? null, hi: p.q75 ?? null })
-      return { name, colour: COLOURS[i % COLOURS.length], pts }
+      return { name, colour: colourOf(name), pts }
     })
     return { positive: side('positive', pos), negative: side('negative', neg) }
   }, [data, plotted.join(), normalised, mode, pos, neg])  // eslint-disable-line
 
-  const ref = plotted[0] ? data.negatives[plotted[0]] : undefined
-  const band = normalised ? { lo: -1, hi: 1, mid: 0 }
-    : ref?.n ? { lo: ref.q25 ?? 0, hi: ref.q75 ?? 0, mid: ref.median ?? 0 } : null
-  const ys = [...[...panels.positive, ...panels.negative].flatMap((l) => l.pts.flatMap((p) => [p.y, p.lo, p.hi])),
-              band?.lo, band?.hi].filter((v): v is number => v != null && Number.isFinite(v))
+  const ys = [...panels.positive, ...panels.negative].flatMap((l) => l.pts.flatMap((p) => [p.y, p.lo, p.hi]))
+    .filter((v): v is number => v != null && Number.isFinite(v))
   const domain: [number, number] = ys.length ? [Math.min(...ys), Math.max(...ys)] : [0, 1]
+  const toggle = (name: string) => setHidden(hidden.includes(name) ? hidden.filter((n) => n !== name) : [...hidden, name])
+  const addable = data.compare_choices.filter((c) => !data.compare.includes(c))
 
   return (
     <section className={s.card}>
-      <div className={s.cardHead}>
-        <span className={s.cardTitle}>Over the days before the event</span>
-        <span className={s.meta}>{mode === 'groups'
-          ? `each group's median per ${data.bin_days}-day bin, its quartiles shaded; a non-case lines up on its last row`
-          : 'one case beside one non-case, row by row'} · both panels on one axis</span>
-      </div>
-      <div className={s.chartControls}>
+      <div className={s.plotBar}>
+        <span className={s.cardTitle}>Before the event</span>
         <div className={s.segment}>
-          <button className={mode === 'groups' ? s.segOn : ''} onClick={() => setMode('groups')}
-                  title="Every case against every non-case, binned">Groups</button>
           <button className={mode === 'cases' ? s.segOn : ''} onClick={() => setMode('cases')}
-                  title="One positive case beside one negative">Two cases</button>
+                  title="One case beside one non-case, row by row">Two cases</button>
+          <button className={mode === 'groups' ? s.segOn : ''} onClick={() => setMode('groups')}
+                  title={`Every case against every non-case: the median per ${data.bin_days}-day bin, quartiles shaded`}>
+            Groups</button>
         </div>
-        <label>Feature
-          <select value={feature} onChange={(e) => setFeature(e.target.value)}>
-            {[...columns, ...data.compare].map((f) => <option key={f}>{f}</option>)}
-          </select>
-        </label>
-        <span className={s.compareLabel}>Compare with</span>
-        {others.map((c) => (
-          <label key={c} className={s.check}>
-            <input type="checkbox" checked={compareWith.includes(c)}
-                   onChange={() => setCompareWith(compareWith.includes(c)
-                     ? compareWith.filter((x) => x !== c) : [...compareWith, c])} />
-            <code>{c}</code>
-          </label>
-        ))}
+        {mode === 'cases' && pairs.length > 0 && (
+          <div className={s.stepper}>
+            <button disabled={pair === 0} onClick={() => setPair(pair - 1)} aria-label="Previous pair">‹</button>
+            <span>pair {pair + 1} of {pairs.length}</span>
+            <button disabled={pair >= pairs.length - 1} onClick={() => setPair(pair + 1)}
+                    aria-label="Next pair">›</button>
+            <button className={s.textBtn} onClick={shuffle}
+                    title="Pair each case with another of the same non-cases, at random">Shuffle pairs</button>
+          </div>
+        )}
+        <button className={s.textBtn} onClick={onResample} disabled={busy}
+                title={`Draw ${data.groups.negative} other non-cases from the screen sample - the statistics change with them`}>
+          {busy ? 'Drawing…' : 'Resample non-cases'}</button>
         <div className={s.segment}>
           <button className={normalised ? s.segOn : ''} onClick={() => setNormalised(true)}
-                  title="Each series in the negatives' standard deviations from their mean: one axis for all">
+                  title="Each series in the non-cases' standard deviations from their mean: one axis for all">
             Normalised</button>
           <button className={!normalised ? s.segOn : ''} onClick={() => setNormalised(false)}
-                  title="The values themselves - one series at a time">Raw</button>
+                  title="The values themselves">Raw</button>
         </div>
       </div>
-      {!normalised && shown.length > 1 && (
-        <div className={s.meta}>Raw shows {shown[0]} alone - switch to Normalised to read the comparisons beside it.</div>
-      )}
+
+      <div className={s.seriesBar}>
+        {all.map((name) => {
+          const score = data.compare.includes(name)
+          const off = hidden.includes(name)
+          return (
+            <span key={name} className={`${s.seriesChip} ${off ? s.seriesOff : ''}`}>
+              <button onClick={() => toggle(name)} title={off ? 'Show it' : 'Hide it'}>
+                <i style={{ background: off ? 'transparent' : colourOf(name), borderColor: colourOf(name) }} />
+                {name}{score && <span className={s.seriesTag}>compared</span>}
+              </button>
+              {score && (
+                <button className={s.seriesRemove} title="Stop comparing with it" aria-label={`Remove ${name}`}
+                        onClick={() => onCompare(data.compare.filter((c) => c !== name))}>×</button>
+              )}
+            </span>
+          )
+        })}
+        {addable.length > 0 && (
+          <select className={s.addCompare} value="" disabled={busy}
+                  onChange={(e) => e.target.value && onCompare([...data.compare, e.target.value])}>
+            <option value="">{busy ? 'Loading…' : '+ Compare with a column'}</option>
+            {addable.map((c) => <option key={c} value={c}>{c}</option>)}
+          </select>
+        )}
+      </div>
+
       <div className={s.panels}>
         <div className={s.panel}>
           <div className={s.panelHead}>
-            <span className={s.panelTitle}>Positive · {mode === 'cases' ? 'case' : `${data.groups.positive} cases`}</span>
-            {mode === 'cases' && (
-              <select value={pos} onChange={(e) => setPos(e.target.value)}>
-                {positives.map((c) => <option key={c} value={c}>{c} · {data.timelines.positive[c].length} rows</option>)}
-              </select>
-            )}
+            <span className={s.panelTitle}>Case</span>
+            <span className={s.panelSub}>{mode === 'cases' ? <code>{pos}</code> : `${data.groups.positive} cases`}</span>
           </div>
-          <Chart window={data.window} lines={panels.positive} band={band} domain={domain} empty={plotted[0]} />
+          <Chart window={data.window} lines={panels.positive} domain={domain} zero={normalised}
+                 empty={plotted.length ? undefined : 'nothing shown'} />
         </div>
         <div className={s.panel}>
           <div className={s.panelHead}>
-            <span className={s.panelTitle}>Negative · {mode === 'cases' ? 'non-case'
-              : `${data.groups.negative.toLocaleString()} non-cases`}</span>
-            {mode === 'cases' && (
-              <select value={neg} onChange={(e) => setNeg(e.target.value)}>
-                {negatives.map((c) => <option key={c} value={c}>{c} · {data.timelines.negative[c].length} rows</option>)}
-              </select>
-            )}
+            <span className={s.panelTitle}>Non-case</span>
+            <span className={s.panelSub}>{mode === 'cases' ? <code>{neg}</code> : `${data.groups.negative} non-cases`}</span>
           </div>
-          <Chart window={data.window} lines={panels.negative} band={band} domain={domain} empty={plotted[0]} />
+          <Chart window={data.window} lines={panels.negative} domain={domain} zero={normalised}
+                 empty={plotted.length ? undefined : 'nothing shown'} />
         </div>
       </div>
-      <div className={s.legend}>
-        {plotted.map((name, i) => (
-          <span key={name}><i style={{ background: COLOURS[i % COLOURS.length] }} />{name}
-            {data.compare.includes(name) ? ' (score)' : ''}</span>
-        ))}
-        <span><i className={s.negSwatch} />non-cases overall {normalised ? '(mean ± 1 sd)' : '(quartiles)'}</span>
-      </div>
+      <div className={s.meta}>{normalised ? 'In the non-cases\' standard deviations from their mean; 0 is their mean.'
+        : 'Raw values - series on different scales share one axis.'} Both panels on one axis · lined up on {data.event}.</div>
     </section>
   )
 }
 
-const W = 520, H = 280, PAD = { l: 48, r: 12, t: 12, b: 30 }
+const W = 520, H = 250, PAD = { l: 40, r: 10, t: 10, b: 24 }
 
-function Chart({ window, lines, band, domain, empty }: {
-  window: number; lines: Line[]; band: { lo: number; hi: number; mid: number } | null
-  domain: [number, number]; empty: string | undefined
+function Chart({ window, lines, domain, zero, empty }: {
+  window: number; lines: Line[]; domain: [number, number]; zero: boolean; empty: string | undefined
 }) {
   const [hover, setHover] = useState<number | null>(null)
-  if (!lines.some((l) => l.pts.some((p) => p.y != null))) {
-    return <div className={s.empty}>Nothing to draw{empty ? `: ${empty} has no values here` : ''}.</div>
+  if (empty || !lines.some((l) => l.pts.some((p) => p.y != null))) {
+    return <div className={s.empty}>{empty ? 'Pick a series to show.' : 'No values here.'}</div>
   }
   const [y0, y1] = domain
   const span = y1 - y0 || 1
+  const lo = y0 - span * 0.08, hi = y1 + span * 0.08
   const x = (days: number) => PAD.l + (1 - days / window) * (W - PAD.l - PAD.r)
-  const y = (v: number) => PAD.t + (1 - (v - (y0 - span * 0.05)) / (span * 1.1)) * (H - PAD.t - PAD.b)
-  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(window * f))
-  const yTicks = [0, 0.25, 0.5, 0.75, 1].map((f) => y0 - span * 0.05 + span * 1.1 * f)
+  const y = (v: number) => PAD.t + (1 - (v - lo) / (hi - lo)) * (H - PAD.t - PAD.b)
+  const ticks = [window, Math.round(window / 2), 0]
+  const yTicks = [lo + (hi - lo) * 0.1, (lo + hi) / 2, hi - (hi - lo) * 0.1]
   const days = [...new Set(lines.flatMap((l) => l.pts.map((p) => p.days)))].sort((a, b) => b - a)
-  const tipX = hover == null ? 0 : Math.min(x(hover) + 8, W - 200)
+  const digits = span < 10 ? 2 : 0
 
   return (
+    <div className={s.chartWrap}>
     <svg className={s.chart} viewBox={`0 0 ${W} ${H}`}
          onMouseLeave={() => setHover(null)}
          onMouseMove={(e) => {
@@ -450,20 +391,16 @@ function Chart({ window, lines, band, domain, empty }: {
       {yTicks.map((v) => (
         <g key={v}>
           <line x1={PAD.l} x2={W - PAD.r} y1={y(v)} y2={y(v)} className={s.grid} />
-          <text x={PAD.l - 6} y={y(v) + 4} className={s.axis} textAnchor="end">{v.toFixed(Math.abs(span) < 10 ? 2 : 0)}</text>
+          <text x={PAD.l - 6} y={y(v) + 4} className={s.axis} textAnchor="end">{v.toFixed(digits)}</text>
         </g>
       ))}
-      {ticks.map((d) => (
-        <text key={d} x={x(d)} y={H - 10} className={s.axis}
-              textAnchor={d === 0 ? 'end' : d === window ? 'start' : 'middle'}>{d === 0 ? 'event' : `-${d}d`}</text>
-      ))}
-      {band && (
-        <>
-          <rect x={PAD.l} width={W - PAD.l - PAD.r} y={y(band.hi)} height={Math.max(1, y(band.lo) - y(band.hi))}
-                className={s.negBand} />
-          <line x1={PAD.l} x2={W - PAD.r} y1={y(band.mid)} y2={y(band.mid)} className={s.negLine} />
-        </>
+      {zero && lo < 0 && hi > 0 && (
+        <line x1={PAD.l} x2={W - PAD.r} y1={y(0)} y2={y(0)} className={s.zeroLine} />
       )}
+      {ticks.map((d) => (
+        <text key={d} x={x(d)} y={H - 6} className={s.axis}
+              textAnchor={d === 0 ? 'end' : d === window ? 'start' : 'middle'}>{d === 0 ? 'event' : `−${d}d`}</text>
+      ))}
       {lines.map((l) => {
         const ok = l.pts.filter((p) => p.y != null)
         const banded = ok.filter((p) => p.lo != null && p.hi != null)
@@ -472,27 +409,37 @@ function Chart({ window, lines, band, domain, empty }: {
               .map((p) => `${x(p.days)},${y(p.lo!)}`).join('L')}Z` : ''
         return (
           <g key={l.name}>
-            {area && <path d={area} fill={l.colour} opacity={0.12} />}
+            {area && <path d={area} fill={l.colour} opacity={0.08} />}
             <path d={`M${ok.map((p) => `${x(p.days)},${y(p.y!)}`).join('L')}`} fill="none"
-                  stroke={l.colour} strokeWidth={2} />
-            {ok.map((p, j) => <circle key={j} cx={x(p.days)} cy={y(p.y!)} r={hover === p.days ? 4 : 2.5}
-                                      fill={l.colour} />)}
+                  stroke={l.colour} strokeWidth={1.75} strokeLinejoin="round" />
+            {ok.length === 1 && <circle cx={x(ok[0].days)} cy={y(ok[0].y!)} r={3} fill={l.colour} />}
+            {hover != null && ok.filter((p) => p.days === hover).map((p, j) => (
+              <circle key={j} cx={x(p.days)} cy={y(p.y!)} r={3.5} fill={l.colour} />))}
           </g>
         )
       })}
       {hover != null && (
-        <g>
-          <line x1={x(hover)} x2={x(hover)} y1={PAD.t} y2={H - PAD.b} className={s.hoverLine} />
-          <text x={tipX} y={PAD.t + 12} className={s.hoverText}>
-            {hover === 0 ? 'at the event' : `${hover} days before`}
-            {lines.map((l) => {
-              const p = l.pts.find((q) => q.days === hover)
-              return <tspan key={l.name} x={tipX} dy={15} fill={l.colour}>
-                {l.name}: {p?.y == null ? '–' : p.y.toFixed(3)}</tspan>
-            })}
-          </text>
-        </g>
+        <line x1={x(hover)} x2={x(hover)} y1={PAD.t} y2={H - PAD.b} className={s.hoverLine} />
       )}
     </svg>
+    {hover != null && (
+      // A card beside the hover line - on its left near the right edge.
+      <div className={s.tip} style={x(hover) / W > 0.55
+        ? { right: `${(1 - x(hover) / W) * 100}%`, marginRight: 10 }
+        : { left: `${(x(hover) / W) * 100}%`, marginLeft: 10 }}>
+        <div className={s.tipHead}>{hover === 0 ? 'At the event' : `${hover} days before`}</div>
+        {lines.map((l) => {
+          const p = l.pts.find((q) => q.days === hover)
+          return (
+            <div key={l.name} className={s.tipRow}>
+              <i style={{ background: l.colour }} />
+              <span className={s.tipName} title={l.name}>{l.name}</span>
+              <span className={s.tipValue}>{p?.y == null ? '–' : p.y.toFixed(3)}</span>
+            </div>
+          )
+        })}
+      </div>
+    )}
+    </div>
   )
 }

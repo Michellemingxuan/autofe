@@ -32,7 +32,7 @@
 .segment button { border: none; background: transparent; padding: 4px 11px; border-radius: var(--j-radius-pill); color: var(--j-ink-3); font-size: var(--j-fs-sm); }
 .segment .segOn { background: var(--j-surface); color: var(--j-accent-deep); font-weight: 600; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12); }
 .chart { width: 100%; height: auto; }
-.grid { stroke: var(--j-border); stroke-width: 1; }
+.grid { stroke: var(--j-border); stroke-width: 1; opacity: 0.6; }
 .axis { font-size: 11px; fill: var(--j-ink-4); }
 .negBand { fill: #94a3b8; opacity: 0.16; }
 .negLine { stroke: #94a3b8; stroke-dasharray: 5 4; stroke-width: 1.5; }
@@ -48,7 +48,7 @@
 .pickMeta { color: var(--j-ink-4); font-size: var(--j-fs-meta); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .pickActions { display: flex; gap: 8px; }
 .panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px; }
-.panel { border: 1px solid var(--j-border); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.panel { border: none; border-radius: 8px; padding: 4px 2px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .panelHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--j-fs-sm); }
 .panelHead select { border: 1px solid var(--j-border-strong); border-radius: var(--j-radius-ctl); padding: 3px 6px; background: var(--j-surface); max-width: 60%; }
 .panelTitle { font-weight: 600; color: var(--j-ink-2); }
@@ -61,3 +61,28 @@
 .scoreChip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border: 1px solid var(--j-border); border-radius: var(--j-radius-pill); cursor: pointer; }
 .scoreChip input { margin: 0; }
 .scoreOn { border-color: var(--j-accent); color: var(--j-accent-deep); background: var(--j-accent-soft, transparent); }
+.plotBar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.plotBar .cardTitle { margin-right: auto; }
+.stepper { display: inline-flex; align-items: center; gap: 6px; font-size: var(--j-fs-sm); color: var(--j-ink-3); font-variant-numeric: tabular-nums; }
+.stepper button { border: 1px solid var(--j-border); background: var(--j-surface); border-radius: 6px; width: 24px; height: 24px; line-height: 1; color: var(--j-ink-2); }
+.stepper button:disabled { opacity: 0.35; }
+.seriesBar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.seriesChip { display: inline-flex; align-items: center; border: 1px solid var(--j-border); border-radius: var(--j-radius-pill); background: var(--j-surface); font-size: var(--j-fs-sm); }
+.seriesChip button { border: none; background: none; display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; color: var(--j-ink-2); font-family: var(--j-font-mono); font-size: var(--j-fs-meta); }
+.seriesChip i { width: 9px; height: 9px; border-radius: 50%; border: 2px solid; display: inline-block; }
+.seriesOff button { color: var(--j-ink-mute); }
+.seriesTag { font-family: var(--j-font-sans, inherit); color: var(--j-ink-4); }
+.seriesChip .seriesRemove { padding: 3px 8px 3px 0; color: var(--j-ink-4); }
+.seriesChip .seriesRemove:hover { color: var(--j-ink); }
+.addCompare { border: 1px dashed var(--j-border-strong); border-radius: var(--j-radius-pill); padding: 3px 10px; background: transparent; color: var(--j-ink-3); font-size: var(--j-fs-meta); }
+.panelSub { color: var(--j-ink-4); font-size: var(--j-fs-meta); }
+.zeroLine { stroke: var(--j-ink-4); stroke-dasharray: 3 4; stroke-width: 1; opacity: 0.6; }
+.chartWrap { position: relative; }
+.tip { position: absolute; top: 6px; pointer-events: none; background: var(--j-surface); border: 1px solid var(--j-border); border-radius: 8px; box-shadow: 0 6px 20px rgba(15, 23, 42, 0.14); padding: 6px 9px; min-width: 150px; max-width: 250px; font-size: var(--j-fs-meta); z-index: 2; }
+.tipHead { color: var(--j-ink-4); margin-bottom: 4px; }
+.tipRow { display: flex; align-items: center; gap: 6px; line-height: 1.6; }
+.tipRow i { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.tipName { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--j-ink-2); font-family: var(--j-font-mono); }
+.tipValue { font-variant-numeric: tabular-nums; color: var(--j-ink); font-weight: 600; }
+.textBtn { border: 1px solid var(--j-border); background: var(--j-surface); border-radius: 6px; padding: 2px 8px; font-size: var(--j-fs-meta); color: var(--j-ink-3); width: auto !important; height: 24px; }
+.textBtn:hover:not(:disabled) { color: var(--j-ink); }

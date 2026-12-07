@@ -25,6 +25,11 @@ const slug = (name: string) => name.trim().replace(/\W+/g, '_').replace(/^_+|_+$
 
 export function EvaluatePage({ onStarted }: { onStarted: (id: string) => void }) {
   const [pool, refreshPool] = usePolled(api.features, [], 10000)
+  // The metrics' labels, for the screen gains each feature shows.
+  const [plugins] = usePolled(api.plugins, [], 300000)
+  const labels: Record<string, string> = {
+    ...Object.fromEntries((plugins?.metrics ?? []).map((m) => [m.name, m.label])),
+    adj_gini: 'Gini', capture: 'Capture' }
   const [picked, setPicked] = useState<string[]>([])           // evaluated alone
   const [combos, setCombos] = useState<Combo[]>([])
   // Then base + the singles together: every one that reached modelling, or the passing ones.
@@ -151,7 +156,7 @@ export function EvaluatePage({ onStarted }: { onStarted: (id: string) => void })
                   }}>select all</button>
                 </div>
                 {g.features.map((f) => (
-                  <PoolRow key={f.key} feature={f} picked={picked.includes(f.key)}
+                  <PoolRow key={f.key} feature={f} picked={picked.includes(f.key)} labels={labels}
                            open={opened === f.key}
                            onPick={() => toggle(f.key)}
                            onOpen={() => setOpened(opened === f.key ? null : f.key)}
@@ -286,8 +291,25 @@ function blockedBy(f: PoolFeature): string {
   return ''
 }
 
-function PoolRow({ feature: f, picked, open, onPick, onOpen, onRemove }: {
-  feature: PoolFeature; picked: boolean; open: boolean
+/** A feature's screen gains, labelled: each metric its run screened on (for an
+ *  error or a deviation, its fall); a run from before they were kept, Gini. */
+function ScreenGains({ f, labels }: { f: PoolFeature; labels: Record<string, string> }) {
+  const first = (m: string) => (m === 'adj_gini' ? 0 : m === 'capture' ? 1 : 2)     // as Discover lists them
+  const gains = (Object.entries(f.gains ?? {}).filter(([, g]) => g != null) as [string, number][])
+    .sort(([a], [b]) => first(a) - first(b))
+  const shown: [string, number][] = gains.length ? gains : [['adj_gini', f.delta]]
+  return (
+    <span className={s.gains} title="Its gain over base on the screen sample, on each metric its run screened on">
+      {shown.map(([m, g]) => (
+        <span key={m} className={`${s.delta} ${g < 0 ? s.deltaBad : ''}`}>
+          {labels[m] ?? m} Δ {signed(g)}</span>
+      ))}
+    </span>
+  )
+}
+
+function PoolRow({ feature: f, picked, open, onPick, onOpen, onRemove, labels }: {
+  feature: PoolFeature; picked: boolean; open: boolean; labels: Record<string, string>
   onPick: () => void; onOpen: () => void; onRemove: () => Promise<void>
 }) {
   const blocked = blockedBy(f)
@@ -302,7 +324,9 @@ function PoolRow({ feature: f, picked, open, onPick, onOpen, onRemove }: {
             <span className={s.chev}>{open ? '▾' : '▸'}</span>
             <span className={s.name}>{f.name}</span>
             <span className={s.level}>{f.level}</span>
-            <span className={s.delta} title="screen gain">Δ {signed(f.delta)}</span>
+            {f.unmeasured
+              ? <span className={s.unmeasured} title="Constant on the screen sample - what it flags is rare there. Only an evaluation on the full data can judge it.">unmeasured on sample</span>
+              : <ScreenGains f={f} labels={labels} />}
           </span>
           <span className={s.desc}>{f.description}</span>
           {f.sources.length > 0 && <span className={s.sources}>{f.sources.join(' + ')}</span>}

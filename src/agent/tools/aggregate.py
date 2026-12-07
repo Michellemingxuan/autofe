@@ -143,8 +143,15 @@ def define_aggregate(session: Session, name: str, source: str, period: str,
                  f"before its as-of date, `{time_column}` the {period}'s last day. Count "
                  "windows back from as_of as usual, then combine with base columns. Its "
                  "features are L2.")
-    return {"ok": True, "name": name, "summary": shape, "columns": columns,
-            "head": checks.get("head"), "next": reads}
+    out = {"ok": True, "name": name, "summary": shape, "columns": columns,
+           "head": checks.get("head"), "next": reads}
+    if period != "transaction" and (session.params.max_complexity or "complex") != "complex":
+        # Under a cap, a feature that groups it again is depth 2 - refused.
+        out["warning"] = (f"this run takes features up to {session.params.max_complexity}: a "
+                          f"feature that rolls {name} up again (a groupby over its {period}s) "
+                          "is depth 2 and is refused. Read one row of it per id, or define a "
+                          "per-transaction aggregate with window_days instead.")
+    return out
 
 
 def _hint(source: str, info: dict[str, Any], columns: list[str]) -> str:

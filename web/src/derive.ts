@@ -241,6 +241,7 @@ export function deriveRun(events: Ev[]): RunView {
           intent: e.intent, name: e.name, description: e.description, level: e.level,
           code_id: e.code_id, sources: e.sources ?? [], delta: e.delta, capture_gain: e.capture_gain ?? null,
           base_score: e.base_score, coverage: e.coverage, verified: e.verified, reason: e.reason,
+          gains: e.gains ?? undefined, unmeasured: !!e.unmeasured, complexity: e.complexity ?? null,
         }
         view.ledger.push(row)
         const step = here()

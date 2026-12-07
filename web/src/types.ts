@@ -201,6 +201,8 @@ export type LedgerRow = {
   verified: boolean
   reason: string
   deleted?: boolean
+  unmeasured?: boolean                   // constant on the screen sample: kept for an evaluation
+  gains?: Record<string, number | null>  // each of the run's screening metrics: its gain
   complexity?: { level: Complexity; operators: number; inputs: number; depth: number; time_windows: number } | null
 }
 
@@ -302,6 +304,8 @@ export type RunView = {
 
 export type PoolFeature = {
   key: string
+  unmeasured?: boolean        // constant on the screen sample: only an evaluation can judge it
+  gains?: Record<string, number | null>   // its run's screening metrics: the gain on each
   run_id: string
   direction: string
   name: string
@@ -630,7 +634,9 @@ export type Preliminary = {
   bin_days: number
   window: number
   features: { column: string; key: string; name: string; run_id: string }[]
-  compare: string[]                        // the scores the cases carry (cdss, tsr ...)
+  compare: string[]                        // dataset columns compared with (a score: credit_loss_prob ...)
+  compare_choices: string[]                // the numeric columns that can be
+  pairs: [string, string][]                // each case beside a non-case, as many of each
   groups: { positive: number; negative: number }
   event: string                            // what a case lines up on
   // series -> statistic -> value; with the separating threshold (cutoff, cutoff_side '>=' | '<=')
