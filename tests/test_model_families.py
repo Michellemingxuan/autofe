@@ -233,6 +233,33 @@ def test_the_screen_fits_the_same_family(frames, fake_ugboost):
     assert np.isfinite(screener.base_score) and fake_ugboost["ibc"]
 
 
+@pytest.mark.parametrize("listed", [True, False])
+def test_the_agents_screen_keeps_the_treatment_beside_the_features(frames, tmp_path, fake_ugboost, listed):
+    """The agent's screen rows keep the treatment for the fits - whether the base
+    features are listed or taken as every numeric column - but never as a feature,
+    and the scripts never read it."""
+    from agent.workspace import Workspace
+
+    paths = {}
+    for split, rows in (("train", 800), ("valid", 400)):
+        paths[split] = str(tmp_path / f"screen_{split}.csv")
+        frames[split].head(rows).to_csv(paths[split], index=False)
+    base = [c for c in frames["train"].columns if c.startswith("old_")]
+    cfg = Config.from_dict({
+        "data": {"target": "y", "id_cols": ["row_id"], "treatment": "trt"},
+        "features": {"base": [*base, "trt"] if listed else [],
+                     "exclude": [] if listed else [c for c in frames["train"].columns
+                                                   if c.startswith("new_") or c == "split"]},
+        "model": {"task": "regression", "family": "ugboost", "num_boost_round": 10,
+                  "params": {"target_treatment": {"y": "trt"}}},
+        "discovery": {"screen_paths": paths, "screen_boost_rounds": 10},
+        "agent": {"run_dir": str(tmp_path / "agent")}})
+    ws = Workspace.from_config(cfg)
+    assert "trt" in ws.screen.columns and "trt" not in ws.base_features
+    assert np.isfinite(ws.screener.base_score) and fake_ugboost["ibc"]
+    assert "trt" not in pd.read_parquet(ws.write_base(tmp_path / "base.parquet")).columns
+
+
 def test_the_screen_and_the_evaluation_fit_the_same_objective_and_parameters():
     """A config that gives no objective: both get the family's for the task - a
     binary model is a binary:logistic one in the screen too, not xgboost's default."""

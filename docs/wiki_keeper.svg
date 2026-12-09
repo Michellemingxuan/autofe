@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 820" font-family="-apple-system, 'SF Pro Display', 'SF Pro Text', ui-sans-serif, 'Segoe UI', system-ui, Helvetica, sans-serif">
+  <defs>
+    <filter id="soft" x="-20%" y="-30%" width="140%" height="170%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="8"/>
+      <feOffset dy="5"/>
+      <feComponentTransfer><feFuncA type="linear" slope="0.07"/></feComponentTransfer>
+      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <marker id="m-p" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="13" markerHeight="13" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7A5AA8"/></marker><marker id="m-g" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="13" markerHeight="13" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3F7D5A"/></marker><marker id="m-gray" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="13" markerHeight="13" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#A9A194"/></marker><marker id="m-a" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="13" markerHeight="13" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#A0782E"/></marker>
+  </defs>
+  <rect width="1920" height="820" fill="#FAF9F5"/>
+  <text x="90" y="92" font-size="44" font-weight="700" fill="#1D1D1F" letter-spacing="-1.2">Wiki keeper · folding new material in</text>
+  <text x="90" y="130" font-size="18" fill="#6E6E73" font-weight="400" text-anchor="start">The model decides where each item belongs; its tools refuse what would break the wiki.</text>
+  <g filter="url(#soft)"><rect x="90" y="180" width="400" height="560" rx="22" fill="#FFFFFF"/></g>
+  <g transform="translate(118,206)" fill="none" stroke="#A0782E" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"><path d="M3,1 H17 L25,9 V33 H3 Z"/><path d="M17,1 V9 H25"/><path d="M8,16 H20 M8,22 H20 M8,28 H15"/></g>
+  <text x="160" y="228" font-size="15" font-weight="700" letter-spacing="1.6" fill="#A0782E">RAW MATERIAL</text>
+  <text x="160" y="252" font-size="16" fill="#6E6E73" font-weight="400" text-anchor="start">a file in wiki/raw/, items tagged</text>
+  <text x="120" y="320" font-size="16" fill="#1D1D1F" font-weight="600" font-family="ui-monospace, 'SF Mono', Menlo, monospace" text-anchor="start">q3_case_review.md</text>
+  <rect x="112" y="348" width="356" height="112" rx="14" fill="#F7F0E2"/>
+  <circle cx="444" cy="370" r="13" fill="#A0782E"/>
+  <text x="444" y="375" font-size="14" fill="#FFF" font-weight="700" text-anchor="middle">1</text>
+  <text x="130" y="376" font-size="15.5" fill="#3D6BA8" font-weight="600" font-family="ui-monospace, 'SF Mono', Menlo, monospace" text-anchor="start">## KB [pot_us_sbs]</text>
+  <text x="130" y="406" font-size="15.5" fill="#1D1D1F" font-weight="400" font-family="ui-monospace, 'SF Mono', Menlo, monospace" text-anchor="start">- Minimum payments slide</text>
+  <text x="130" y="432" font-size="15.5" fill="#1D1D1F" font-weight="400" font-family="ui-monospace, 'SF Mono', Menlo, monospace" text-anchor="start">  before default</text>
+  <rect x="112" y="488" width="356" height="112" rx="14" fill="#F7F0E2"/>
+  <circle cx="444" cy="510" r="13" fill="#A0782E"/>
+  <text x="444" y="515" font-size="14" fill="#FFF" font-weight="700" text-anchor="middle">2</text>
+  <text x="130" y="516" font-size="15.5" fill="#3D6BA8" font-weight="600" font-family="ui-monospace, 'SF Mono', Menlo, monospace" text-anchor="start">## Case CR-30412 [pot_us_sbs]</text>
+  <text x="130" y="546" font-size="15.5" fill="#1D1D1F" font-weight="400" font-family="ui-monospace, 'SF Mono', Menlo, monospace" text-anchor="start">Repays from a new bank</text>
+  <text x="130" y="572" font-size="15.5" fill="#1D1D1F" font-weight="400" font-family="ui-monospace, 'SF Mono', Menlo, monospace" text-anchor="start">account after a limit cut</text>
+  <text x="120" y="706" font-size="16" fill="#9A9387" font-weight="400" text-anchor="start">New or changed files only.</text>
+  <g filter="url(#soft)"><rect x="560" y="180" width="780" height="560" rx="22" fill="#FFFFFF"/></g>
+  <g transform="translate(588,204) scale(1.0)"><line x1="16" y1="2" x2="16" y2="9" stroke="#7A5AA8" stroke-width="2.2" stroke-linecap="round"/><circle cx="16" cy="3" r="3" fill="#7A5AA8"/><rect x="1" y="9" width="30" height="27" rx="9" fill="#7A5AA8"/><circle cx="10.5" cy="21" r="3.3" fill="#FFF"/><circle cx="21.5" cy="21" r="3.3" fill="#FFF"/><rect x="11" y="28" width="10" height="2.6" rx="1.3" fill="#FFF" opacity="0.85"/></g>
+  <text x="636" y="228" font-size="15" font-weight="700" letter-spacing="1.6" fill="#7A5AA8">THE KEEPER</text>
+  <text x="636" y="252" font-size="16" fill="#6E6E73" font-weight="400" text-anchor="start">a model, editing through tools</text>
+  <path d="M496,460.0 H552" fill="none" stroke="#A9A194" stroke-width="2.6" marker-end="url(#m-gray)"/>
+  <circle cx="606" cy="328" r="13" fill="#A0782E"/>
+  <text x="606" y="333" font-size="14" fill="#FFF" font-weight="700" text-anchor="middle">1</text>
+  <rect x="634" y="310" width="299" height="38" rx="12" fill="#F3EFF9"/>
+  <text x="649" y="335" font-size="16" fill="#4A3B69" font-weight="400" font-family="ui-monospace, 'SF Mono', Menlo, monospace" text-anchor="start">wiki_read(payment_behaviour)</text>
+  <rect x="1045" y="315" width="265" height="28" rx="14" fill="#E7F0EA"/>
+  <text x="1060.0" y="335" font-size="15.5" fill="#1D1D1F" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#3F7D5A">✓</tspan>  the page, with its points</text>
+  <circle cx="606" cy="400" r="13" fill="#A0782E"/>
+  <text x="606" y="405" font-size="14" fill="#FFF" font-weight="700" text-anchor="middle">1</text>
+  <rect x="634" y="382" width="356" height="38" rx="12" fill="#F3EFF9"/>
+  <text x="649" y="407" font-size="16" fill="#4A3B69" font-weight="400" font-family="ui-monospace, 'SF Mono', Menlo, monospace" text-anchor="start">add_point("Minimum-pay slide ...")</text>
+  <rect x="1045" y="387" width="265" height="28" rx="14" fill="#F7F0E2"/>
+  <text x="1060.0" y="407" font-size="15.5" fill="#1D1D1F" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#A0782E">↩</tspan>  kp-0042 says this already</text>
+  <path d="M592,412 C570,420 570,456 590,464" fill="none" stroke="#A0782E" stroke-width="2" stroke-dasharray="4 4" marker-end="url(#m-a)"/>
+  <circle cx="606" cy="472" r="13" fill="#A0782E"/>
+  <text x="606" y="477" font-size="14" fill="#FFF" font-weight="700" text-anchor="middle">1</text>
+  <rect x="634" y="454" width="280" height="38" rx="12" fill="#F3EFF9"/>
+  <text x="649" y="479" font-size="16" fill="#4A3B69" font-weight="400" font-family="ui-monospace, 'SF Mono', Menlo, monospace" text-anchor="start">update_point(kp-0042, ...)</text>
+  <rect x="1002" y="459" width="308" height="28" rx="14" fill="#E7F0EA"/>
+  <text x="1017.0" y="479" font-size="15.5" fill="#1D1D1F" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#3F7D5A">✓</tspan>  sharpened · id and counts kept</text>
+  <circle cx="606" cy="544" r="13" fill="#A0782E"/>
+  <text x="606" y="549" font-size="14" fill="#FFF" font-weight="700" text-anchor="middle">2</text>
+  <rect x="634" y="526" width="289" height="38" rx="12" fill="#F3EFF9"/>
+  <text x="649" y="551" font-size="16" fill="#4A3B69" font-weight="400" font-family="ui-monospace, 'SF Mono', Menlo, monospace" text-anchor="start">create_page(cases/CR-30412)</text>
+  <rect x="985" y="531" width="325" height="28" rx="14" fill="#E7F0EA"/>
+  <text x="999.8" y="551" font-size="15.5" fill="#1D1D1F" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#3F7D5A">✓</tspan>  Key points · Findings · Patterns</text>
+  <circle cx="606" cy="616" r="13" fill="none" stroke="#9A9387" stroke-width="1.6"/>
+  <rect x="634" y="598" width="328" height="38" rx="12" fill="#F3EFF9"/>
+  <text x="649" y="623" font-size="16" fill="#4A3B69" font-weight="400" font-family="ui-monospace, 'SF Mono', Menlo, monospace" text-anchor="start">finish("Fold in the Q3 review")</text>
+  <rect x="1088" y="603" width="222" height="28" rx="14" fill="#E7F0EA"/>
+  <text x="1103.0" y="623" font-size="15.5" fill="#1D1D1F" font-weight="400" text-anchor="start"><tspan font-weight="700" fill="#3F7D5A">✓</tspan>  every item folded in</text>
+  <line x1="588" y1="666" x2="1312" y2="666" stroke="#EEEAE2"/>
+  <text x="590" y="704" font-size="15" fill="#9A9387" font-weight="700" text-anchor="start">Tools</text>
+  <rect x="650" y="682" width="68" height="32" rx="16" fill="#EAF0F8"/>
+  <text x="684.0" y="704" font-size="15.5" fill="#3D6BA8" font-weight="600" text-anchor="middle">read</text>
+  <rect x="728" y="682" width="88" height="32" rx="16" fill="#F3EFF9"/>
+  <text x="772.0" y="704" font-size="15.5" fill="#7A5AA8" font-weight="600" text-anchor="middle">points</text>
+  <rect x="826" y="682" width="78" height="32" rx="16" fill="#E7F0EA"/>
+  <text x="865.0" y="704" font-size="15.5" fill="#3F7D5A" font-weight="600" text-anchor="middle">pages</text>
+  <rect x="914" y="682" width="98" height="32" rx="16" fill="#F7F0E2"/>
+  <text x="963.0" y="704" font-size="15.5" fill="#A0782E" font-weight="600" text-anchor="middle">history</text>
+  <rect x="1022" y="682" width="88" height="32" rx="16" fill="#EFEEEA"/>
+  <text x="1066.0" y="704" font-size="15.5" fill="#1D1D1F" font-weight="600" text-anchor="middle">finish</text>
+  <g filter="url(#soft)"><rect x="1410" y="180" width="420" height="560" rx="22" fill="#FFFFFF"/></g>
+  <g transform="translate(1438,206)" fill="none" stroke="#3F7D5A" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"><path d="M2,4 C8,1 13,2 16,5 C19,2 24,1 30,4 V31 C24,28 19,29 16,32 C13,29 8,28 2,31 Z"/><path d="M16,5 V32"/></g>
+  <text x="1482" y="228" font-size="15" font-weight="700" letter-spacing="1.6" fill="#3F7D5A">THE WIKI</text>
+  <text x="1482" y="252" font-size="16" fill="#6E6E73" font-weight="400" text-anchor="start">one git commit per file</text>
+  <path d="M1346,460.0 H1402" fill="none" stroke="#3F7D5A" stroke-width="2.6" marker-end="url(#m-g)"/>
+  <rect x="1432" y="290" width="376" height="76" rx="14" fill="#E7F0EA"/>
+  <text x="1450" y="320" font-size="16" fill="#1D1D1F" font-weight="600" font-family="ui-monospace, 'SF Mono', Menlo, monospace" text-anchor="start">kp-0042</text>
+  <text x="1450" y="348" font-size="16" fill="#6E6E73" font-weight="400" text-anchor="start">sharpened, not duplicated</text>
+  <rect x="1432" y="386" width="376" height="76" rx="14" fill="#E7F0EA"/>
+  <text x="1450" y="416" font-size="16" fill="#1D1D1F" font-weight="600" font-family="ui-monospace, 'SF Mono', Menlo, monospace" text-anchor="start">cases/CR-30412</text>
+  <text x="1450" y="444" font-size="16" fill="#6E6E73" font-weight="400" text-anchor="start">a page for the case</text>
+  <rect x="1432" y="482" width="376" height="76" rx="14" fill="#E7F0EA"/>
+  <text x="1450" y="512" font-size="16" fill="#1D1D1F" font-weight="600" font-family="ui-monospace, 'SF Mono', Menlo, monospace" text-anchor="start">cases/summary</text>
+  <text x="1450" y="540" font-size="16" fill="#6E6E73" font-weight="400" text-anchor="start">redrawn from the cases</text>
+  <rect x="1432" y="616" width="376" height="76" rx="14" fill="none" stroke="#3F7D5A" stroke-width="1.5" stroke-dasharray="5 5"/>
+  <text x="1450" y="646" font-size="16" fill="#3F7D5A" font-weight="600" text-anchor="start"><tspan font-weight="700">↺</tspan>  Evaluations update</text>
+  <text x="1450" y="674" font-size="16" fill="#3F7D5A" font-weight="600" text-anchor="start">each point's (+/−) counts</text>
+</svg>

@@ -156,10 +156,16 @@ class Workspace:
             raise ValueError("screen_train and screen_valid share rows")
         screen = pd.concat(parts, ignore_index=True)
 
-        base = list(cfg.features.base) or [
+        # A treatment (ugboost's) stays beside the features, never one: the screen's
+        # fits read it from these rows.
+        beside = [data.treatment] if data.treatment else []
+        if (absent := [c for c in beside if c not in screen.columns]):
+            raise ValueError(f"the screen files have no treatment column {absent[0]!r} "
+                             "(data.treatment): the screen fits need it beside the features")
+        base = [c for c in cfg.features.base if c not in beside] or [
             c for c in screen.select_dtypes("number").columns
-            if c not in (data.target, *data.id_cols, *cfg.features.exclude)]
-        screen = clean_missing(screen[[id_col, data.target, *base]], base, data.missing_values)
+            if c not in (data.target, *data.id_cols, *cfg.features.exclude, *beside)]
+        screen = clean_missing(screen[[id_col, data.target, *base, *beside]], base, data.missing_values)
 
         descriptions = dict(d.column_descriptions)
         if d.column_descriptions_path and Path(d.column_descriptions_path).exists():
@@ -595,9 +601,10 @@ class Workspace:
         return self._screener
 
     def write_base(self, path: Path) -> Path:
-        """The model rows a script may read: ids and base columns, never the target -
-        each id once, as at evaluation."""
+        """The model rows a script may read: ids and base columns, never the target or
+        a treatment - each id once, as at evaluation."""
         path.parent.mkdir(parents=True, exist_ok=True)
-        (self.screen.drop(columns=[self.target]).drop_duplicates(subset=[self.id_col])
+        hidden = [self.target, *([self.cfg.data.treatment] if self.cfg.data.treatment else [])]
+        (self.screen.drop(columns=hidden).drop_duplicates(subset=[self.id_col])
          .to_parquet(path, index=False))
         return path

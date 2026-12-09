@@ -504,18 +504,18 @@ function TargetCasesFields({ block, values, set, checks, cases, folder, workspac
   )
 }
 
-/** An id's shape: its parts, and what each part is - digits (a date's eight
- *  exactly), letters or a mix - with the separators between them. The last part,
- *  the indicator that tells a day's transactions apart, may differ in form
- *  between the cases and the model data, so only its presence counts. */
+/** An id's shape: its parts between underscores, and what each part is - a date
+ *  (20250401 or 2025-04-01), digits or text. Only underscores separate: a hashed
+ *  key may hold + / = and a date its dashes. A last part that is not a date - the
+ *  indicator that tells a day's transactions apart - may differ in form between
+ *  the cases and the model data, so only its presence counts. */
 function idShape(id: string): string {
-  const parts = id.split(/([^A-Za-z0-9]+)/)
+  const parts = id.split('_')
   return parts.map((p, i) => {
+    if (/^\d{8}$/.test(p) || /^\d{4}[-/]\d{2}[-/]\d{2}$/.test(p)) return 'date'
     if (i === parts.length - 1 && i > 0) return 'indicator'
-    if (i % 2) return p
-    if (/^\d+$/.test(p)) return p.length === 8 ? 'date' : 'digits'
-    return /^[A-Za-z]+$/.test(p) ? 'letters' : 'mixed'
-  }).join('')
+    return /^\d+$/.test(p) ? 'digits' : 'text'
+  }).join('_')
 }
 
 /** The id built for a case beside an id of the model data: they must be shaped
