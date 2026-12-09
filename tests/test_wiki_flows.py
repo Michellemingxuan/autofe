@@ -183,6 +183,75 @@ def test_a_tagged_raw_file_becomes_points_and_a_case_in_one_commit(wiki):
 
 
 # --------------------------------------------------------- 2. results -> wiki
+def _case(root: Path, case_id: str, patterns: list[str]) -> None:
+    _page(root, f"domains/{HOME}/cases/{case_id}", f"Case {case_id}",
+          "## Key points\n\n- Slid to the minimum, then missed.\n\n## Findings\n\nFour months of minimums.\n\n"
+          "## Patterns\n\n" + "\n".join(f"- {p}" for p in patterns))
+
+
+def test_patterns_that_recur_across_cases_become_points_on_topic_pages(wiki):
+    """After cases come in, the keeper reads the subdomain's cases and makes what recurs
+    a point on a topic page, naming the cases - allowed the topic pages and index only."""
+    from agent.points import points
+    from agent.tools.wiki_tools import add_to_page, create_page, finish, wiki_revert
+    from agent.tools.wiki_tools.kb import add_point
+    from agent.wiki import git
+    from agent.wiki_ingest import CasesSummary, consolidate, ingest
+    from agent.wiki_viewer import commits
+
+    _case(wiki, "C-1", ["**Refinancing under strain** - a balance moved out after a limit cut.",
+                        "**Cash after the slide** - cash advances follow a minimum-pay slide."])
+    seen = {}
+
+    def gather(k, prompt):
+        seen.setdefault("prompts", []).append(prompt)
+        seen["cases"] = prompt
+        assert f"Consolidate the cases of `{HOME}`" in prompt and "### [[C-1]]" in prompt
+        assert f"`domains/{HOME}/signals` - Signals" in prompt           # the topic pages now
+        # Its cases are what it reads: a case page, another subdomain, a revert - refused.
+        seen["case"] = k.on(0, lambda: add_point(k, f"domains/{HOME}/cases/C-2", "x", "Patterns"))
+        seen["fraud"] = k.on(0, lambda: add_point(k, "domains/fraud/takeover/signals", "y z w"))
+        seen["revert"] = wiki_revert(k, "HEAD")
+        seen["new"] = k.on(0, lambda: create_page(
+            k, f"domains/{HOME}/refinancing", "Refinancing under strain", "Moving debt out when squeezed.",
+            "# Refinancing under strain\n\n- **Refinancing under strain** - a balance transferred out "
+            "after a limit cut (seen in [[C-1]], [[C-2]])."))
+        k.on(0, lambda: add_to_page(k, f"domains/{HOME}/index", "See [[refinancing]]."))
+        finish(k, "Refinancing under strain: a topic of its own, from two cases")
+
+    # One case is too few to recur: no consolidation yet.
+    [one] = consolidate(None, HOME, wiki, gather)
+    assert one["skipped"].startswith("1 case(s)") and "prompts" not in seen
+
+    # A raw file brings a second case: ingested, then the subdomain is consolidated.
+    (wiki / "raw" / "q4.md").write_text(
+        f"## Case C-2 [{HOME}]\nMoved the balance to another card after a limit cut, then minimums.\n")
+
+    def keep(k, prompt):
+        _case(wiki, "C-2", ["**Refinancing under strain** - transferred the balance out after a cut."])
+        k.record("created", f"domains/{HOME}/cases/C-2")
+        finish(k, "Case C-2")
+
+    ingested, merged = ingest(None, wiki, keep, lambda d, c, cs: CasesSummary(summary="s", body="# T\n\n* x"),
+                              gather)
+    assert "error" not in ingested and "error" not in merged, merged
+    assert merged["consolidated"] == HOME and merged["cases"] == 2 and "### [[C-2]]" in seen["cases"]
+    assert "only" in seen["case"]["error"] and "only" in seen["fraud"]["error"]
+    assert not seen["revert"]["ok"] and seen["new"]["ok"]
+    made = [p for p in points(wiki).values() if p.page == f"domains/{HOME}/refinancing"]
+    assert len(made) == 1 and "[[C-1]], [[C-2]]" in made[0].text
+    assert "[[refinancing]]" in (wiki / f"domains/{HOME}/index.md").read_text()
+    # Its own commit, after the raw file's - as the viewer lists it.
+    last = commits(wiki)[0]
+    assert last["kind"] == "consolidate" and last["source"] == HOME
+    assert last["subject"].startswith("Refinancing under strain")
+    assert git(wiki, "status", "--porcelain") == ""
+
+    # Nothing new to fold in: no commit.
+    [again] = consolidate(None, HOME, wiki, lambda k, prompt: finish(k, "nothing recurs that the pages lack"))
+    assert again.get("unchanged") and commits(wiki)[0]["rev"] == last["rev"]
+
+
 def _run(runs: Path, run_id: str, features: list[tuple[str, str, list[str]]]) -> None:
     """A finished discovery run: its ideas (with the points they cite) and its features."""
     folder = runs / run_id

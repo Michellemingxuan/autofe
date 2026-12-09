@@ -38,7 +38,8 @@ def _git(root: Path, *args: str) -> str:
 
 def _kind(subject: str, body: str) -> tuple[str, str]:
     """What made a commit, and its source: a raw file, a run, an evaluation."""
-    for kind, prefix in (("raw", "raw"), ("eval", "evaluation"), ("run", "run")):
+    for kind, prefix in (("raw", "raw"), ("eval", "evaluation"), ("run", "run"),
+                         ("consolidate", "consolidate")):
         if (m := re.search(rf"^{prefix}/(\S+)", body, re.M)):
             return kind, m.group(1)
     if subject.startswith("Edits by hand"):
@@ -132,6 +133,8 @@ def headline(c: dict[str, Any]) -> tuple[str, str]:
     if c["kind"] == "run":
         m = _RUN.match(s)
         return f"Discovery run {src} written up", m.group(2) if m else s
+    if c["kind"] == "consolidate":
+        return (s, "") if s.startswith("Could not") else (f"Cases of {src} consolidated into topics", s)
     return s, ""
 
 
@@ -143,7 +146,10 @@ def status(c: dict[str, Any]) -> tuple[str, str]:
         if c["subject"].endswith("skipped"):
             return "Skipped", "t-a"
         return "Committed", "t-g"
+    if c["kind"] == "consolidate" and c["subject"].startswith("Could not"):
+        return "Failed", "t-r"
     return {"run": ("Run write-up", "t-p"), "eval": ("Evaluation", "t-p"), "hand": ("Manual Edit", "t-b"),
+            "consolidate": ("Consolidation", "t-g"),
             "seed": ("Seed", ""), "other": ("Committed", "t-g")}[c["kind"]]
 
 
@@ -154,7 +160,8 @@ def _source(c: dict[str, Any]) -> str:
         m = _EVAL.match(c["subject"])
         return f"evaluation {c['source']}" + (f" · run {m.group(1)}" if m else "")
     return {"run": f"run {c['source']}", "hand": "Hand edit outside raw/",
-            "seed": "The seed in the code"}.get(c["kind"], c["subject"][:60])
+            "seed": "The seed in the code",
+            "consolidate": f"cases of {c['source']}"}.get(c["kind"], c["subject"][:60])
 
 
 def _pages(c: dict[str, Any]) -> list[str]:
@@ -306,17 +313,22 @@ def update(wiki: Path, c: dict[str, Any], files: list[dict[str, Any]]) -> dict[s
                    "label": "+ lessons" if f["name"].endswith("/lessons.md") else "✎ revise"}
                   for j, f in enumerate(pages) if f["name"].startswith("experiments/")]
     else:
-        head = {"eyebrow": {"run": "Discovery run", "hand": "Edits by hand", "seed": "The seed"}.get(c["kind"],
+        head = {"eyebrow": {"run": "Discovery run", "hand": "Edits by hand", "seed": "The seed",
+                            "consolidate": "Cases consolidated"}.get(c["kind"],
                                                                                          "Direct commit · no raw input"),
                 "name": {"run": f"run {c['source']}", "hand": "outside raw/",
+                         "consolidate": f"cases of {c['source']}",
                          "seed": "agent/wiki_seed"}.get(c["kind"], c["rev"]),
                 "badge": "", "origin": ""}
         tone = {"run": "t-p", "hand": "t-b"}.get(c["kind"], "")
         why = {"seed": "Copied from the seed in the code (src/agent/wiki_seed) - no raw input.",
+               "consolidate": "The patterns that recur across the subdomain's cases, made points "
+                              "on its topic pages - read from its case pages, no raw input.",
                "hand": "Edited straight in the wiki, not ingested from raw/ - no raw input.",
                "other": "Committed straight to the wiki, not ingested from raw/ - its message is "
                         "all the input there is."}.get(c["kind"], "")
-        items.append({"badge": {"run": "RUN", "hand": "BY HAND", "seed": "SEED"}.get(c["kind"], "MESSAGE"),
+        items.append({"badge": {"run": "RUN", "hand": "BY HAND", "seed": "SEED",
+                                "consolidate": "CASES"}.get(c["kind"], "MESSAGE"),
                       "tone": tone, "text": summary or c["subject"], "note": why})
         edges += [{"s": 0, "d": j, "tone": tone, "label": "+ write-up" if c["kind"] == "run" else "✎ edit"}
                   for j in range(len(pages))]

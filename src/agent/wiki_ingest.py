@@ -44,7 +44,7 @@ from agent import wiki as _wiki
 from agent.wiki import (WIKI_DIR, WRITE_LOCK, Access, _resolve, ensure_wiki, frontmatter, git, index, pages,
                         search, sections)
 
-__all__ = ["CasesSummary", "pending", "ingest"]
+__all__ = ["CasesSummary", "pending", "ingest", "consolidate"]
 
 RAW_CHARS = 40_000           # a raw file given at once, at most
 SHORTLIST = 8
@@ -168,6 +168,36 @@ The cases - their key points and patterns:
 """
 
 
+CONSOLIDATE = """Consolidate the cases of `{domain}` into its topic pages.
+
+Each case page ends in Patterns: what the case shows of the domain. Read them across
+the cases below and fold what recurs into the subdomain's topic pages - the subpages
+beside its index, one concept, mechanism or set of signals each:
+
+1. A pattern that shows in two or more cases - under the same name or another - is a
+   knowledge point on a topic page: on the page its concept belongs on, or on a new
+   page (create_page) when none covers it, linked from the subdomain's index. One point
+   per pattern, under the wiki's name for it (other names as "also: ..."), ending with
+   the cases it is seen in: "(seen in [[CR-30412]], [[CR-30977]])".
+2. A point the topic pages have already: update_point it - sharpen it with what the
+   cases add, and add the cases it is seen in - never a second point.
+3. A pattern of one case only stays on its case page; it gets no point yet.
+4. The case pages and cases/summary stay as they are: change the topic pages and the
+   index only. Write what the cases teach, not their numbers or customers.
+5. Give item=0 for every edit. Finish with a commit message: one line on the topics
+   made or changed - or with no edit at all when nothing recurs that the pages lack.
+
+The topic pages now:
+{topics}
+
+The cases ({n}) - their key points and patterns:
+{cases}
+"""
+CASES_CHARS = 60_000         # the cases given at once to a consolidation, at most
+MIN_CASES = 2                # a subdomain consolidates once it has this many cases
+CONSOLIDATE_TURNS = 120      # tool calls a consolidation may take: many cases, many points
+
+
 def _sha(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
@@ -192,7 +222,7 @@ def pending(root: Path | None = None) -> list[Path]:
             != _sha(p.read_text(errors="replace"))]
 
 
-def _run_keeper(cfg: Any, keeper: Keeper, prompt: str) -> None:
+def _run_keeper(cfg: Any, keeper: Keeper, prompt: str, max_turns: int = MAX_TURNS) -> None:
     """The keeper as an SDK agent: its tools bound to the Keeper, until it finishes."""
     from agents import Agent, StopAtTools
 
@@ -205,7 +235,7 @@ def _run_keeper(cfg: Any, keeper: Keeper, prompt: str) -> None:
                   tool_use_behavior=StopAtTools(stop_at_tool_names=[END_TOOL]))
     hooks = TraceHooks(store_for(cfg), f"wiki_keeper_{time.strftime('%Y%m%d_%H%M%S')}",
                        "wiki_keeper", kind="wiki_keeper")
-    run_sync(agent, prompt, max_turns=MAX_TURNS, hooks=hooks)
+    run_sync(agent, prompt, max_turns=max_turns, hooks=hooks)
 
 
 def _ask(cfg: Any, name: str, prompt: str, output: type[BaseModel]) -> Any:
@@ -292,26 +322,100 @@ def _log(root: Path, lines: list[str]) -> None:
 
 def ingest(cfg: Any, root: Path | None = None,
            keep: Callable[[Keeper, str], None] | None = None,
-           summarise: Callable[[str, str, str], CasesSummary] | None = None) -> list[dict[str, Any]]:
-    """Ingest every pending raw file, one commit each; what each became. ``keep`` and
-    ``summarise`` stand in for the model calls (tests)."""
+           summarise: Callable[[str, str, str], CasesSummary] | None = None,
+           gather: Callable[[Keeper, str], None] | None = None) -> list[dict[str, Any]]:
+    """Ingest every pending raw file, one commit each; then consolidate each subdomain
+    whose cases changed. What each became. ``keep``, ``summarise`` and ``gather`` stand
+    in for the model calls (tests)."""
     root = root or _wiki.WIKI_DIR
     with WRITE_LOCK:                          # not while an experiment page is written
-        return _ingest(cfg, Path(root), keep, summarise)
+        done, touched = _ingest(cfg, Path(root), keep, summarise)
+        for domain in touched:                # reported when it committed: made topics, or failed
+            if "commit" in (made := _consolidate(cfg, Path(root), domain, gather)):
+                done.append(made)
+        return done
 
 
-def _ingest(cfg: Any, root: Path, keep: Callable[[Keeper, str], None] | None,
-            summarise: Callable[[str, str, str], CasesSummary] | None) -> list[dict[str, Any]]:
-    root = ensure_wiki(Path(root))
-    keep = keep or (lambda keeper, prompt: _run_keeper(cfg, keeper, prompt))
-    summarise = summarise or (lambda domain, current, cases: _ask(
-        cfg, "wiki_cases", SUMMARISE.format(domain=domain, current=current, cases=cases), CasesSummary))
+def _commit_hand(root: Path) -> None:
+    """Edits made by hand outside raw/, committed first as such - the history keeps them."""
     if git(root, "status", "--porcelain", "--", ".", *_NOT_HAND).strip():
         _log(root, ["* edits by hand outside raw/, committed as they were made - the wiki is "
                     "kept by the agent; add material in raw/ instead"])
         git(root, "add", "-A", "--", ".", *_NOT_HAND)
         git(root, "commit", "-q", "-m", "Edits by hand outside raw/ - kept as they were made")
-    state, done = _state(root), []
+
+
+def consolidate(cfg: Any, domain: str | None = None, root: Path | None = None,
+                gather: Callable[[Keeper, str], None] | None = None) -> list[dict[str, Any]]:
+    """Consolidate a subdomain's cases into its topic pages - or every subdomain with
+    cases, when none is named: one commit each."""
+    root = Path(root or _wiki.WIKI_DIR)
+    with WRITE_LOCK:
+        ensure_wiki(root)
+        _commit_hand(root)
+        domains = [domain] if domain else sorted(
+            {p.domain for p in pages(root).values() if p.kind == "case"})
+        return [_consolidate(cfg, root, d, gather) for d in domains]
+
+
+def _consolidate(cfg: Any, root: Path, domain: str,
+                 gather: Callable[[Keeper, str], None] | None) -> dict[str, Any]:
+    """The patterns that recur across a subdomain's cases, as points on its topic
+    pages: the keeper again, allowed the topic pages and the index only. One commit,
+    when it changed anything; a failure leaves no edits."""
+    gather = gather or (lambda keeper, prompt: _run_keeper(cfg, keeper, prompt, CONSOLIDATE_TURNS))
+    every = pages(root)
+    cases = sorted((p for p in every.values() if p.kind == "case" and p.domain == domain),
+                   key=lambda p: p.id)
+    if len(cases) < MIN_CASES:
+        return {"consolidated": domain, "skipped": f"{len(cases)} case(s); it takes {MIN_CASES}"}
+    topics = "\n".join(f"* `{p.id}` - {p.title}: {p.summary}" for p in sorted(every.values(), key=lambda p: p.id)
+                       if p.domain == domain and p.kind in ("page", "subdomain")) or "(none yet)"
+    shown, size = [], 0
+    for p in cases:
+        block = (f"### [[{p.case_id}]] {p.title}\n" + "\n\n".join(
+            f"## {h}\n{sections(p.body).get(h, '')}" for h in ("Key points", "Patterns")))
+        if size + len(block) > CASES_CHARS:
+            break
+        shown.append(block)
+        size += len(block)
+    more = len(cases) - len(shown)
+    listed = "\n\n".join(shown) + (f"\n\n({more} more case(s) not shown: wiki_search finds them, "
+                                    "wiki_read reads one)" if more else "")
+    keeper = Keeper(root, f"cases of {domain}")
+    keeper.only = domain
+    record: dict[str, Any] = {"consolidated": domain, "cases": len(cases)}
+    try:
+        gather(keeper, CONSOLIDATE.format(domain=domain, topics=topics, n=len(cases), cases=listed))
+        record["edits"] = keeper.edits
+        message = keeper.message or f"Consolidate the cases of {domain}"
+        lines = [f"  * {e['op']} `{e['page']}`" + (f" - {e['note']}" if e.get("note") else "")
+                 for e in keeper.edits]
+    except Exception as error:  # noqa: BLE001 - no edits kept; tried at the next change of its cases
+        git(root, "checkout", "HEAD", "--", "domains", check=False)
+        git(root, "clean", "-fdq", "--", "domains", check=False)
+        record["error"] = f"{type(error).__name__}: {error}"
+        message, lines = f"Could not consolidate the cases of {domain}", [f"  * {record['error']}"]
+    if not keeper.edits and "error" not in record:
+        return {**record, "unchanged": True}
+    _log(root, [f"* cases of {domain}: {message}", *lines])
+    index(root)
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", message[:200], "-m", f"consolidate/{domain}")
+    record["commit"] = git(root, "rev-parse", "--short", "HEAD").strip()
+    return record
+
+
+def _ingest(cfg: Any, root: Path, keep: Callable[[Keeper, str], None] | None,
+            summarise: Callable[[str, str, str], CasesSummary] | None
+            ) -> tuple[list[dict[str, Any]], list[str]]:
+    """The pending raw files, one commit each - and the subdomains whose cases changed."""
+    root = ensure_wiki(Path(root))
+    keep = keep or (lambda keeper, prompt: _run_keeper(cfg, keeper, prompt))
+    summarise = summarise or (lambda domain, current, cases: _ask(
+        cfg, "wiki_cases", SUMMARISE.format(domain=domain, current=current, cases=cases), CasesSummary))
+    _commit_hand(root)
+    state, done, touched = _state(root), [], []
     shas = {v.get("sha"): k for k, v in state.items() if not v.get("error")}
     for path in pending(root):
         name = path.relative_to(root / "raw").as_posix()
@@ -328,6 +432,7 @@ def _ingest(cfg: Any, root: Path, keep: Callable[[Keeper, str], None] | None,
                     r"domains/([^/]+/[^/]+)/cases/(?!summary\.md$)[^/]+\.md", p))})
                 for domain in cases:
                     _summarise_cases(root, domain, summarise)
+                touched += [d for d in cases if d not in touched]
                 record["edits"] = keeper.edits
                 message = keeper.message or f"Ingest raw/{name}"
                 lines = ([f"  * {e['op']} `{e['page']}`" + (f" - {e['note']}" if e.get("note") else "")
@@ -350,7 +455,7 @@ def _ingest(cfg: Any, root: Path, keep: Callable[[Keeper, str], None] | None,
         git(root, "commit", "-q", "-m", message[:200], "-m", f"raw/{name}")
         record["commit"] = git(root, "rev-parse", "--short", "HEAD").strip()
         done.append({"file": name, **record})
-    return done
+    return done, touched
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -361,8 +466,14 @@ def main(argv: list[str] | None = None) -> None:
 
     parser = argparse.ArgumentParser(description="Ingest wiki/raw into the wiki's pages.")
     parser.add_argument("-c", "--config", required=True)
+    parser.add_argument("--consolidate", nargs="?", const="", default=None, metavar="DOMAIN/SUBDOMAIN",
+                        help="only consolidate cases into topic pages: this subdomain's, or every "
+                             "subdomain's with cases")
     args = parser.parse_args(argv)
-    for item in ingest(load_config(at_project_root(args.config))):
+    cfg = load_config(at_project_root(args.config))
+    done = (consolidate(cfg, args.consolidate or None) if args.consolidate is not None
+            else ingest(cfg))
+    for item in done:
         print(json.dumps(item))
 
 

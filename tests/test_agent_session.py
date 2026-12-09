@@ -2943,6 +2943,10 @@ def test_a_long_page_is_split_by_moving_its_points_with_their_ids_and_counts(tmp
     assert points(tmp_path)[twin].page == other                         # refused: nothing moved
 
 
+# A consolidation that finds nothing to fold in: these tests are about the raw files.
+_NO_TOPICS = lambda keeper, prompt: None  # noqa: E731
+
+
 def test_each_raw_file_is_one_commit_and_the_keeper_restores_and_reverts_from_history(tmp_path):
     from agent.wiki import git, pages
     from agent.wiki_ingest import CasesSummary, ingest, pending
@@ -2967,7 +2971,7 @@ def test_each_raw_file_is_one_commit_and_the_keeper_restores_and_reverts_from_hi
         summarised.append((domain, current))
         return CasesSummary(summary="Bursts then a stop.", body="# What the cases teach\n\n* bursts")
 
-    done = ingest(None, tmp_path, first, summarise)
+    done = ingest(None, tmp_path, first, summarise, _NO_TOPICS)
     assert "domains/customer_management/cards/bust_out" in prompts[0] and "drew cash daily" in prompts[0]
     assert done[0]["commit"] and summarised == [("customer_management/cards", "(none yet)")]
     assert git(tmp_path, "log", "-1", "--format=%s").strip() == "Add cash extraction and its case"
@@ -2986,7 +2990,7 @@ def test_each_raw_file_is_one_commit_and_the_keeper_restores_and_reverts_from_hi
         assert wiki_revert(keeper, commit)["ok"]
         finish(keeper, "Undo the cash notes: another product")
 
-    ingest(None, tmp_path, second, summarise)
+    ingest(None, tmp_path, second, summarise, _NO_TOPICS)
     wiki = pages(tmp_path)
     assert "domains/customer_management/cards/cash_extraction" not in wiki and "domains/customer_management/cards/cases/C77" not in wiki
     assert "domains/customer_management/cards/cases/summary" in wiki                    # its other case stays
@@ -2994,7 +2998,8 @@ def test_each_raw_file_is_one_commit_and_the_keeper_restores_and_reverts_from_hi
     # And a page can be put back as of any commit.
     (tmp_path / "raw" / "again.md").write_text("Bring the cash page back.")
     ingest(None, tmp_path, lambda k, p: (wiki_restore(k, "domains/customer_management/cards/cash_extraction", commit),
-                                         finish(k, "Restore the cash page")), summarise)
+                                         finish(k, "Restore the cash page")), summarise,
+           _NO_TOPICS)
     assert "domains/customer_management/cards/cash_extraction" in pages(tmp_path)
     assert len(git(tmp_path, "log", "--format=%h").split()) == 4         # seed + three files
 
@@ -3014,13 +3019,13 @@ def test_a_failed_ingest_keeps_no_edits_and_hand_edits_are_committed_as_such(tmp
         create_page(keeper, "domains/customer_management/cards/half", "Half", "s", "# Half")
         raise RuntimeError("model down")
 
-    done = ingest(None, tmp_path, broken, None)
+    done = ingest(None, tmp_path, broken, None, _NO_TOPICS)
     log = git(tmp_path, "log", "--format=%s").splitlines()
     assert log[:2] == ["Could not ingest raw/dropped.md", "Edits by hand outside raw/ - kept as they were made"]
     assert "model down" in done[0]["error"] and not (tmp_path / "domains/customer_management/cards/half.md").exists()
     assert pending(tmp_path) == []                                       # until the file changes
     (tmp_path / "raw" / "dropped.md").write_text("# changed\n\nspend")
-    assert ingest(None, tmp_path, lambda k, p: finish(k, "nothing new"), None)[0]["edits"] == []
+    assert ingest(None, tmp_path, lambda k, p: finish(k, "nothing new"), None, _NO_TOPICS)[0]["edits"] == []
 
 
 def test_a_case_is_on_one_page_and_moves_to_its_domain_with_its_links(tmp_path):
@@ -3047,7 +3052,7 @@ def test_a_case_is_on_one_page_and_moves_to_its_domain_with_its_links(tmp_path):
         out["twice"] = create_page(k, "domains/customer_management/cards/cases/cr-1", "B", "A case.", "# B")
         finish(k, "a fraud case")
 
-    ingest(None, tmp_path, first, summarise)
+    ingest(None, tmp_path, first, summarise, _NO_TOPICS)
     assert "its page already: domains/fraud/takeover/cases/CR-1" in out["twice"]["error"]
     # The current summary is what an update starts from.
     assert seen == [("fraud/takeover", "# What fraud cases teach\n\n* an old point")]
@@ -3059,7 +3064,7 @@ def test_a_case_is_on_one_page_and_moves_to_its_domain_with_its_links(tmp_path):
         finish(k, "CR-1 is a bust-out: moved to credit_risk")
 
     seen.clear()
-    ingest(None, tmp_path, second, summarise)
+    ingest(None, tmp_path, second, summarise, _NO_TOPICS)
     assert "only a case" in out["wrong"]["error"]
     assert out["moved"]["ok"] and "domains/fraud/index" in out["moved"]["relinked"]
     assert (tmp_path / "domains/fraud/index.md").read_text().count("[[customer_management/cards/cases/CR-1]]") == 2

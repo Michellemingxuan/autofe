@@ -176,6 +176,26 @@ commit per raw file**, its message the keeper's. A file that fails leaves no
 edits - the pages go back to the last commit - and is recorded with its error,
 then tried again once it changes. The same text under another name is skipped.
 
+## Consolidation: cases into topic pages
+
+Cases come in as case pages; a subdomain's topic pages come from what recurs across
+them. After an ingest, each subdomain whose cases changed - once it has two or more -
+is **consolidated** (`consolidate` in `src/agent/wiki_ingest.py`): the keeper is given
+the subdomain's topic pages and its cases' Key points and Patterns, and makes each
+pattern seen in two or more cases a point on a topic page - the page its concept
+belongs on, or a new one linked from the index - ending "(seen in [[CR-30412]],
+[[CR-30977]])". A point the pages have already is sharpened, not repeated; a pattern
+of one case stays on its case page. Its tools are the keeper's, allowed the
+subdomain's topic pages and index only (`Keeper.only`): the case pages, other
+subdomains and undoing a commit are refused. It commits once, when it changed
+anything - a failure leaves no edits - and the trace viewer lists it as a
+Consolidation. To run it by hand, for cases already in the wiki:
+
+```bash
+PYTHONPATH=src python -m agent.wiki_ingest -c <config> --consolidate customer_management/pot_us_sbs
+PYTHONPATH=src python -m agent.wiki_ingest -c <config> --consolidate      # every subdomain with cases
+```
+
 ## Experiments
 
 A page per discovery run, `experiments/<model>/<run_id>.md`, by `src/agent/experiments.py`:

@@ -46,6 +46,9 @@ class Keeper:
         self.items: list[Any] = []           # the raw file's tagged items (agent.raw_items)
         self.skipped: dict[int, str] = {}    # items left out, and why
         self.item: int | None = None         # the raw item the edit under way folds in
+        # A consolidation (agent.wiki_ingest.consolidate): the subdomain whose topic
+        # pages and index alone it may change - its cases are what it reads.
+        self.only: str | None = None
 
     def path(self, pid: str) -> Path:
         return self.root / f"{pid}.md"
@@ -72,6 +75,9 @@ class Keeper:
                              "or account, e.g. domains/customer_management/cdss_us_sbs/cases/CR-20931")
         elif not _NAME.fullmatch(parts[-1]):
             return pid, f"{pid!r}: use snake_case names"
+        if self.only and (kind[0] not in ("page", "subdomain") or kind[1] != self.only):
+            return pid, (f"{pid}: this consolidation changes the topic pages and the index of "
+                         f"{self.only} only - its cases are what it reads")
         return pid, None
 
     def case_elsewhere(self, pid: str, but: str = "") -> str | None:

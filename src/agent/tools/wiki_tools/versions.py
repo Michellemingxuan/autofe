@@ -54,6 +54,9 @@ def wiki_restore(keeper: Keeper, page: str, rev: str) -> dict[str, Any]:
 
 def wiki_revert(keeper: Keeper, rev: str) -> dict[str, Any]:
     """Undo a commit's page edits - the raw files and the records stay as they are."""
+    if keeper.only:
+        return {"ok": False, "error": "a consolidation changes topic pages only - restore a "
+                                      "page with wiki_restore instead of undoing a commit"}
     if (problem := _rev(rev)):
         return {"ok": False, "error": problem}
     touched = git(keeper.root, "show", "--name-only", "--format=", rev.strip(), check=False).split()
