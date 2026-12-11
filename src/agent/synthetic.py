@@ -15,6 +15,9 @@ It writes everything a run reads, in the layout a real use case has:
         targeted_cases/                        the cases inference scores: their
             transactions.csv                   rows, with no model id, and their
             spends / payments / balances.parquet   histories, as the sources
+    <root>/cases_only/                         the same cases as all the data, for the
+        transactions.csv (with `default`)      no-model mode (configs/synthetic_cases.yaml)
+        spends / payments / balances.parquet + each one's _data_sample.json
 
 Ids follow the real form ``<customer_id>_<dt>_<marker>``; ``dt`` is the row's
 as-of date. Test holds the latest months, so it is out of time.
@@ -54,6 +57,22 @@ BASE_DESCRIPTIONS = {
     "income_est": "Estimated annual income, USD",
     "num_accounts": "Number of open tradelines at the bureau",
     "revolving_bal": "Revolving balance at the as-of date, USD",
+}
+
+
+# What each source's columns are - in its sample JSON, the model's and the cases' alike.
+SOURCE_DESCRIPTIONS = {
+    "spends": {"customer_id": "Customer ID; joins to the customer part of the model id",
+               "event_dt": "Date of the spend (YYYY-MM-DD)",
+               "amount": "Spend amount, USD",
+               "mcc_group": "Merchant category group"},
+    "payments": {"customer_id": "Customer ID; joins to the customer part of the model id",
+                 "event_dt": "Date the payment was made (YYYY-MM-DD)",
+                 "amount": "Payment amount, USD",
+                 "returned": "1 if the payment was returned (e.g. NSF), else 0"},
+    "balances": {"customer_id": "Customer ID; joins to the customer part of the model id",
+                 "event_dt": "First day of the statement month",
+                 "balance": "Statement balance, USD"},
 }
 
 
@@ -190,22 +209,8 @@ def generate(root: str | Path, n_customers: int = 6000, seed: int = 0) -> Path:
         "(spends, payments, balances) are not yet used.\n")
 
     # --- additional data, in the real sample format --------------------------
-    for name, frame, desc in (
-        ("spends", spends, {
-            "customer_id": "Customer ID; joins to the customer part of the model id",
-            "event_dt": "Date of the spend (YYYY-MM-DD)",
-            "amount": "Spend amount, USD",
-            "mcc_group": "Merchant category group"}),
-        ("payments", payments, {
-            "customer_id": "Customer ID; joins to the customer part of the model id",
-            "event_dt": "Date the payment was made (YYYY-MM-DD)",
-            "amount": "Payment amount, USD",
-            "returned": "1 if the payment was returned (e.g. NSF), else 0"}),
-        ("balances", balances, {
-            "customer_id": "Customer ID; joins to the customer part of the model id",
-            "event_dt": "First day of the statement month",
-            "balance": "Statement balance, USD"}),
-    ):
+    for name, frame in (("spends", spends), ("payments", payments), ("balances", balances)):
+        desc = SOURCE_DESCRIPTIONS[name]
         frame.to_parquet(extra / f"{name}.parquet", index=False)
         (extra / f"{name}_data_sample.json").write_text(
             json.dumps(_sample_json(frame, desc), indent=2, default=str))
@@ -230,6 +235,8 @@ def generate(root: str | Path, n_customers: int = 6000, seed: int = 0) -> Path:
                                  "PRIMARY", "CDSS_G9_FLAG", "CDSS_G9_MATCHED_VARIABLE"]
                  ).to_csv(extra / "wwcas_synthetic_flagged.csv", index=False)
     target_cases(extra / "targeted_cases", seed=seed)
+    cases_only(extra / "targeted_cases", root / "cases_only",        # configs/synthetic_cases.yaml
+               scope=extra / "wwcas_synthetic_flagged.csv")
     return root
 
 
@@ -300,6 +307,28 @@ def target_cases(folder: str | Path, n_cases: int = 24, seed: int = 0) -> Path:
     pd.DataFrame(rows).to_csv(folder / "transactions.csv", index=False)
     for name, frame in (("spends", spends), ("payments", payments), ("balances", balances)):
         frame.to_parquet(folder / f"{name}.parquet", index=False)
+    return folder
+
+
+def cases_only(cases: str | Path, folder: str | Path, scope: str | Path | None = None) -> Path:
+    """The no-model use case (agent.modes): the target cases as all the data - their
+    rows with an outcome column (``default``: the cases that slide, 1; the steady
+    ones, 0), each table beside its sample JSON, and the scope's variable list for
+    data requests (``scope``), in one folder."""
+    cases, folder = Path(cases), Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    rows = pd.read_csv(cases / "transactions.csv")
+    first = rows["customer_id"].min()
+    n = rows["customer_id"].nunique()
+    rows["default"] = (rows["customer_id"] < first + n // 2).astype(int)   # as target_cases plants it
+    rows.to_csv(folder / "transactions.csv", index=False)
+    for name, desc in SOURCE_DESCRIPTIONS.items():
+        frame = pd.read_parquet(cases / f"{name}.parquet")
+        frame.to_parquet(folder / f"{name}.parquet", index=False)
+        (folder / f"{name}_data_sample.json").write_text(
+            json.dumps(_sample_json(frame, desc), indent=2, default=str))
+    if scope and Path(scope).exists():
+        (folder / Path(scope).name).write_bytes(Path(scope).read_bytes())
     return folder
 
 

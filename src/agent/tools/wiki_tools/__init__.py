@@ -58,7 +58,7 @@ def for_keeper(keeper: Keeper) -> list[Any]:
 
         Args:
             query: words, e.g. "bust out cash advance".
-            domain: a domain or a subdomain, e.g. fraud or customer_management/cdss_us_sbs;
+            domain: a domain or a subdomain, e.g. fraud or credit_risk/cdss_us_sbs;
                 empty = all.
             kind: domain, subdomain, page, case, cases_summary, cognitive or experiment;
                 empty = all.
@@ -70,7 +70,7 @@ def for_keeper(keeper: Keeper) -> list[Any]:
         """A page's file in full - frontmatter included - and its links.
 
         Args:
-            page: its id, e.g. domains/customer_management/cdss_us_sbs/bust_out.
+            page: its id, e.g. domains/credit_risk/cdss_us_sbs/bust_out.
         """
         return _dump(wiki_read(keeper, page))
 
@@ -81,10 +81,10 @@ def for_keeper(keeper: Keeper) -> list[Any]:
         Args:
             page: its id, snake_case - domains/<domain>/index or <page> (what holds
                 across the domain), domains/<domain>/<subdomain>/index or <page> (one use
-                case); the domains are underwriting, customer_management, fraud and
+                case); the domains are underwriting, credit_risk, fraud and
                 marketing. A case is domains/<domain>/<subdomain>/cases/<case id>, named by
                 the reviewed customer or account, e.g.
-                domains/customer_management/cdss_us_sbs/cases/CR-20931.
+                domains/credit_risk/cdss_us_sbs/cases/CR-20931.
             title: a plain title.
             summary: one sentence on what the page holds.
             body: its markdown from its # heading on. A case's has three sections, in

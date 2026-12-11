@@ -1,0 +1,16 @@
+.props { position: relative; }
+.propsBtn { border: 1px solid var(--j-border-strong); border-radius: var(--j-radius-ctl); padding: 4px 10px; background: var(--j-surface); color: var(--j-ink-3); font-size: var(--j-fs-sm); white-space: nowrap; }
+.propsBtnOn { background: var(--j-chip); color: var(--j-ink); }
+.propsShade { position: fixed; inset: 0; z-index: 9; }
+.propsPanel { position: absolute; right: 0; top: calc(100% + 6px); z-index: 10; width: 260px; background: var(--j-surface); border: 1px solid var(--j-border); border-radius: 10px; box-shadow: 0 8px 28px rgba(15, 23, 42, 0.16); padding: 6px; display: flex; flex-direction: column; gap: 6px; }
+.propsPart { display: flex; flex-direction: column; }
+.propsHead { display: flex; justify-content: space-between; align-items: center; padding: 4px 8px; font-size: var(--j-fs-meta); color: var(--j-ink-4); }
+.propsHead button { border: none; background: none; color: var(--j-accent-deep); font-size: var(--j-fs-meta); padding: 0; }
+.propsRow { display: flex; justify-content: space-between; align-items: center; gap: 8px; border: none; background: none; padding: 5px 8px; border-radius: 6px; font-size: var(--j-fs-sm); color: var(--j-ink-2); text-align: left; }
+.propsRow:hover { background: var(--j-chip); }
+.propsRow svg { color: var(--j-ink-4); flex: none; }
+.propsEmpty { padding: 4px 8px; font-size: var(--j-fs-meta); color: var(--j-ink-mute); }
+.hideable { position: relative; }
+.hideColumn { display: none; position: absolute; right: 2px; top: 50%; transform: translateY(-50%); border: none; background: var(--j-surface); color: var(--j-ink-4); padding: 2px; border-radius: 4px; line-height: 0; }
+.hideable:hover .hideColumn { display: inline-flex; }
+.hideColumn:hover { color: var(--j-ink); background: var(--j-chip); }

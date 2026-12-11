@@ -1,4 +1,5 @@
-"""Preliminary results: does a feature of the pool tell the target cases from the rest,
+"""Comparison (the analysis once called Preliminary results; agent.analyses): does a
+feature of the pool tell the target cases from the rest,
 and does it react as their event nears - where the scores they already carry did not?
 
 Feature by feature, before any evaluation - the features picked from the pool:
@@ -41,6 +42,7 @@ import pandas as pd
 from agent.evaluate import feature_pool
 from agent.events import EventLog, finite, run_logged
 from agent.infer import case_materials, features_on_cases, parse_ids, read_cases
+from agent.modes import NO_MODEL
 from agent.workspace import Workspace
 
 __all__ = ["preliminary"]
@@ -136,9 +138,36 @@ def _screen_columns(ws: Workspace, names: list[str]) -> pd.DataFrame:
     return frame.drop_duplicates(ws.id_col).set_index(ws.id_col)
 
 
+def _from_cases_file(ws: Workspace, cases: pd.DataFrame, notes: list[str],
+                     seed: int) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """With no model data (data.no_model): the positive cases and the negative ones,
+    both from the cases' file - a case whose target is 1 on any row is positive, one
+    whose rows are all 0 negative; as many negatives as positives, drawn by ``seed``.
+    A file with no target column: the cases alone."""
+    target = ws.target
+    if cases.empty or target not in cases.columns:
+        notes.append(f"the cases' file has no `{target}` column: the cases alone - give it one "
+                     "(1 a positive case, 0 a negative) to set them against each other")
+        return cases, cases.iloc[0:0]
+    hit = pd.to_numeric(cases[target], errors="coerce").groupby(cases["_case"]).transform("max")
+    positive, negative = cases[hit.fillna(0) > 0], cases[hit.fillna(0) <= 0]
+    n = int(positive["_case"].nunique())
+    customers = negative["_case"].drop_duplicates()
+    if n and len(customers) > n:
+        drawn = customers.sample(n=min(len(customers), n * 5), random_state=seed)
+        rows = negative[negative["_case"].isin(set(drawn))].groupby("_case").size()
+        keep = rows.sort_values(ascending=False, kind="stable").index[:n]
+        negative = negative[negative["_case"].isin(set(keep))]
+    return positive, negative
+
+
 def compare_choices(ws: Workspace, cases: pd.DataFrame) -> list[str]:
     """The numeric columns of the dataset a feature may be compared with: in the
-    screen files (the negatives' values) and in the cases' rows (the positives')."""
+    screen files (the negatives' values) and in the cases' rows (the positives') -
+    with no model data, the cases' own columns."""
+    skip = {ws.id_col, ws.target, *(ws.cfg.data.id_cols or [])}
+    if ws.mode is NO_MODEL:           # the cases' columns - not the parts of their id
+        return [c for c in ws.base_features if c in cases.columns]
     numeric: list[str] = []
     for path in ws.cfg.discovery.screen_paths.values():
         head = (pd.read_csv(path, nrows=200) if path.endswith(".csv")
@@ -284,9 +313,13 @@ def preliminary(ws: Workspace, keys: list[str], bin_days: int = 30, window: int 
     # Unset, each case lines up on its last row - the default, not a warning.
     cases = _days(cases, event, window)
 
-    n_cases = int(cases["_case"].nunique()) if not cases.empty else 0
-    negatives = _days(_negatives(ws, columns, compare, set(cases["_case"].astype(str)), notes,
-                                 n_cases or tc.negatives, seed), None, window)
+    if ws.mode is NO_MODEL:
+        # No model data: both groups are in the cases' own file, told apart by its target.
+        cases, negatives = _from_cases_file(ws, cases, notes, seed)
+    else:
+        n_cases = int(cases["_case"].nunique()) if not cases.empty else 0
+        negatives = _days(_negatives(ws, columns, compare, set(cases["_case"].astype(str)), notes,
+                                     n_cases or tc.negatives, seed), None, window)
     series = [c for c in [*columns, *compare] if c in cases.columns or c in negatives.columns]
     # The pairs: each case beside a non-case - the cases in order, the non-cases by
     # how long their history is.
@@ -296,7 +329,9 @@ def preliminary(ws: Workspace, keys: list[str], bin_days: int = 30, window: int 
 
     last = {g: frame.sort_values("_days").groupby("_case").head(1) if not frame.empty else frame
             for g, frame in (("positive", cases), ("negative", negatives))}
-    ref = {s: _series(negatives[s]) for s in series if s in negatives.columns}
+    # What normalising reads against: the non-cases - or, with none, the cases themselves.
+    against = negatives if not negatives.empty else cases
+    ref = {s: _series(against[s]) for s in series if s in against.columns}
     empty = pd.Series(dtype=float)
     stats = {s: compare_groups(last["positive"][s] if s in last["positive"].columns else empty,
                                last["negative"][s] if s in last["negative"].columns else empty)

@@ -4,9 +4,15 @@ import { deriveEval } from '../derive'
 import type { EvalView, PoolFeature } from '../types'
 import { ConfirmButton } from './ConfirmButton'
 import s from './EvalPanel.module.css'
+import { points } from '../format'
 
 export const signed = (x: number | null | undefined, digits = 4) =>
   x == null ? '–' : `${x >= 0 ? '+' : ''}${x.toFixed(digits)}`
+/** A metric's change, from its gain: the gain is the improvement (for an error or a
+ *  deviation, its fall), the change is the plain difference, model minus base - so a
+ *  fall in accuracy deviation shows negative, and is coloured by its gain: green. */
+export const change = (gain: number | null | undefined, higherIsBetter: boolean | undefined) =>
+  gain == null ? gain : higherIsBetter === false ? -gain : gain
 export const pct = (x: number | null | undefined) => (x == null ? '–' : `${(x * 100).toFixed(1)}%`)
 const clock = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${Math.floor(seconds % 60).toString().padStart(2, '0')}`
@@ -94,7 +100,7 @@ export function EvalPanel({ evalId, variant, onSelect, onClose, onDeleted }: {
                 <button key={r.variant} onClick={() => onSelect(r.variant)}
                         className={`${s.variantRow} ${r.variant === variant ? s.variantOn : ''}`}>
                   <span className={s.mono}>{r.variant.startsWith('combo__') ? comboLabel(view, r.variant.slice(7)) : r.variant.replace(/^loi__/, '')}</span>
-                  <span className={`${s.num} ${tone(r.gini_gain_test)}`}>{signed(r.gini_gain_test)}</span>
+                  <span className={`${s.num} ${tone(r.gini_gain_test)}`}>{points(r.gini_gain_test)}</span>
                 </button>
               ))}
             </div>

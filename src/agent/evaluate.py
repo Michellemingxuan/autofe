@@ -205,10 +205,12 @@ def base_model_card(ws: Workspace, top: int = 100) -> dict[str, Any] | None:
         splits = [s for s in ("train", "valid", "test") if f"adj_gini_{s}" in base]
         out_dir = Path(done.get("output_dir") or "")
         rows: dict[str, Any] = {}
+        raw: dict[str, dict[str, Any]] = {}          # base's own values per split, from the report
         if (out_dir / "metrics_by_variant_split.csv").exists():
             metrics = pd.read_csv(out_dir / "metrics_by_variant_split.csv")
             for r in metrics[metrics["variant"] == "base"].to_dict("records"):
                 rows[r["split"]] = {"rows": int(r["n_rows"]), "default_rate": float(r["actual_mean"])}
+                raw[r["split"]] = r
         drivers: list[dict[str, Any]] = []
         if (out_dir / "shap_ranking.csv").exists():
             shap = pd.read_csv(out_dir / "shap_ranking.csv")
@@ -221,10 +223,11 @@ def base_model_card(ws: Workspace, top: int = 100) -> dict[str, Any] | None:
             "best_iteration": base.get("best_iteration"), "splits": splits,
             "gini": {s: base.get(f"adj_gini_{s}") for s in splits},
             "capture": {p: {s: base.get(f"capture_{p}_{s}") for s in splits} for p in percents},
-            # base's value of each metric the comparison kept (accuracy's raw values
-            # stay out of it unless analysis.include_accuracy)
-            "metrics": {m: {s: base.get(f"{m}_{s}") for s in splits} for m in _metric_names(done)
-                        if any(f"{m}_{s}" in base for s in splits)},
+            # base's value of every metric the results table shows a gain of - accuracy's
+            # from the report when the comparison left its raw values out
+            "metrics": {m: {s: _first(base.get(f"{m}_{s}"), raw.get(s, {}).get(m)) for s in splits}
+                        for m in dict.fromkeys(["accuracy", *_metric_names(done)])
+                        if any(f"{m}_{s}" in base or m in raw.get(s, {}) for s in splits)},
             "family": done.get("family") or "xgboost",
             "data": rows, "drivers": drivers,
             "params": ({"max_depth": ws.cfg.model.params.get("max_depth"),
@@ -237,15 +240,22 @@ def base_model_card(ws: Workspace, top: int = 100) -> dict[str, Any] | None:
     return None
 
 
-def _improvement(name: str, gain: float | None, done: dict[str, Any]) -> float | None:
-    """A metric's gain as an improvement: an older evaluation stored the plain
-    difference (variant - base), so a metric where lower is better is turned round."""
+def _improvement(name: str, row: dict[str, Any], base: dict[str, Any]) -> float | None:
+    """A metric's gain on test as an improvement - for an error or a deviation, its
+    fall - made from the two values the comparison keeps, the model's and base's.
+    Not read from the stored gain: evaluations stored it as the plain difference at
+    first, then as the improvement, and not every one says which."""
     from validation import plugins
 
-    if gain is None or done.get("gains_improve"):
-        return gain
-    entry = plugins.METRICS.get(name)
-    return -gain if entry is not None and not entry.higher_is_better else gain
+    value, against = row.get(f"{name}_test"), base.get(f"{name}_test")
+    if value is None or against is None:
+        return row.get(f"{name}_gain_test")
+    return plugins.improvement(name, float(against), float(value))
+
+
+def _first(*values: Any) -> Any:
+    """The first value given that is a number, else None."""
+    return next((v for v in values if v is not None and not pd.isna(v)), None)
 
 
 def _metric_names(done: dict[str, Any]) -> list[str]:
@@ -284,6 +294,7 @@ def evaluation_results(ws: Workspace) -> list[dict[str, Any]]:
         trained = {r["variant"] for r in done.get("comparison") or []}
         means = done.get("mean_scores") or {}
         shap_ranks = _shap_table(done)
+        base_row = next((r for r in done.get("comparison") or [] if r["variant"] == "base"), {})
         # Accuracy's gain, read from the report when the evaluation did not keep it.
         accuracy = {} if "accuracy" in _metric_names(done) else _accuracy_gains(done)
         for r in [*(done.get("comparison") or []), *untrained(summary, done, trained)]:
@@ -316,8 +327,7 @@ def evaluation_results(ws: Workspace) -> list[dict[str, Any]]:
                 "capture_gain": {p: r.get(f"capture_gain_{p}_test") for p in percents},
                 # Each further metric's gain over base on test (validation.plugins).
                 "metric_gain": {**({"accuracy": accuracy[variant]} if variant in accuracy else {}),
-                                **{m: _improvement(m, r.get(f"{m}_gain_test"), done)
-                                   for m in _metric_names(done)}},
+                                **{m: _improvement(m, r, base_row) for m in _metric_names(done)}},
                 "shap": (done.get("shap_ranks") or {}).get(variant, []),
                 "verdict": verdict.get("verdict") or r.get("verdict"),
                 "reason": verdict.get("reason") or r.get("reason", ""),
@@ -647,10 +657,15 @@ class Evaluation:
             # The model family, and the registered metrics measured beside Gini and capture.
             "family": cfg.model.family,
             "metric_names": extra_metrics(cfg),
-            # Each metric's gain is its improvement - for an error or a deviation, its
-            # fall; evaluations from before stored the plain difference.
-            "gains_improve": True,
         }
+        # Every model's score on each test row, by id: what Segments cuts (agent.segments).
+        from agent.segments import save_predictions
+
+        try:
+            save_predictions(self.folder, result.dataset.split("test") if result.dataset else None,
+                             self.ws.id_col, self.ws.target, models)
+        except Exception:  # noqa: BLE001 - the evaluation stands without them
+            logging.getLogger(__name__).warning("test predictions not kept", exc_info=True)
         self.emit("eval_done", **payload)
         return payload
 

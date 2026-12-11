@@ -4,6 +4,7 @@ in the private environment)."""
 
 import sys
 import types
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -202,6 +203,100 @@ def test_ugboost_trains_with_its_treatment_and_is_saved_as_pmml(frames, tmp_path
     assert np.allclose(scores, base.predictions["test"])
 
 
+# The analyst's transfer tool, as the tools folder holds it - a bucket that is a folder.
+FAKE_TRANSFER = '''
+import shutil
+from pathlib import Path
+
+BUCKET = Path(__file__).parent / "bucket"
+SENT = []
+
+def _at(uri):
+    return BUCKET / uri.removeprefix("gs://")
+
+def upload_to_gcs(path, obj, overwrite=None):
+    dest = _at(path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if hasattr(obj, "save_pmml"):
+        obj.save_pmml(str(dest))
+        SENT.append(("model", path))
+    else:
+        shutil.copyfile(obj, dest)
+        SENT.append(("file", path))
+
+def download_from_gcs(path, local_path=None, overwrite=True):
+    for side in ("", ".npy"):
+        if _at(path + side).exists():
+            shutil.copyfile(_at(path + side), str(local_path) + side)
+    return str(local_path)
+'''
+
+
+def _store(tmp_path):
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / "gcs_transfer_tool.py").write_text(FAKE_TRANSFER)
+    sys.modules.pop("gcs_transfer_tool", None)
+    return tools, {"uri": "gs://a-bucket/models", "tools_path": str(tools)}
+
+
+def test_a_ugboost_model_goes_to_the_bucket_with_a_pointer_left_here(frames, tmp_path, fake_ugboost, monkeypatch):
+    tools, store = _store(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    cfg = _config(tmp_path, "ugboost", store=store, params={"target_treatment": {"y": "trt"}})
+    cfg.validate()
+    result = Pipeline(cfg).run(frames=frames)
+    assert not [m.error for m in result.models if m.error]
+    # Streamed up - no model file kept here, a pointer in its place.
+    import gcs_transfer_tool
+
+    assert {kind for kind, _ in gcs_transfer_tool.SENT} == {"model"}
+    assert all(m.model_path.endswith(".pmml.gcs") for m in result.models)
+    assert not list((tmp_path / "out").rglob("*.pmml"))
+    base = next(m for m in result.models if m.name == "base")
+    uri = Path(base.model_path).read_text().strip()
+    assert uri.startswith("gs://a-bucket/models/") and uri.endswith("base.pmml")
+    assert (tools / "bucket" / uri.removeprefix("gs://")).exists()
+    # Scored again from the bucket, as inference does.
+    from validation import model_store
+    from validation.families import UGBoost, model_file
+
+    fam = UGBoost()
+    found = model_file(Path(base.model_path).parent, "base")
+    model = model_store.load(fam, found, cfg.model.store, cfg.model.params)
+    test = frames["test"]
+    scores = fam.predict(model, test[base.features].to_numpy(), fam.feature_names(model),
+                         columns=test[["trt"]].reset_index(drop=True))
+    assert np.allclose(scores, base.predictions["test"])
+    # The kept base is the pointer too: a second run reuses it.
+    cfg.run.output_dir = str(tmp_path / "out2")
+    again = Pipeline(cfg).run(frames=frames)
+    kept = next(m for m in again.models if m.name == "base")
+    assert kept.reused and kept.model_path.endswith("base.pmml.gcs")
+    assert Path(kept.model_path).read_text().strip() == uri
+
+
+def test_an_xgboost_model_in_the_bucket_is_fetched_for_its_shap(frames, tmp_path, monkeypatch):
+    tools, store = _store(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    cfg = _config(tmp_path, "xgboost", store=store)
+    cfg.validate()
+    result = Pipeline(cfg).run(frames=frames)
+    import gcs_transfer_tool
+
+    assert {kind for kind, _ in gcs_transfer_tool.SENT} == {"file"}      # saved aside, then sent
+    assert all(m.model_path.endswith(".json.gcs") for m in result.models)
+    assert not result.analysis.shap_ranking.empty
+
+
+def test_a_store_without_its_tool_says_where_to_point():
+    from validation import model_store
+    from validation.config import StoreConfig
+
+    with pytest.raises(ImportError, match="tools_path"):
+        model_store.save(None, None, Path("x/base"), StoreConfig(uri="gs://b/p"))
+
+
 def test_ugboost_says_what_it_needs(frames, tmp_path, fake_ugboost):
     from validation.families import UGBoost
 
@@ -252,11 +347,13 @@ def test_the_agents_screen_keeps_the_treatment_beside_the_features(frames, tmp_p
                                                    if c.startswith("new_") or c == "split"]},
         "model": {"task": "regression", "family": "ugboost", "num_boost_round": 10,
                   "params": {"target_treatment": {"y": "trt"}}},
-        "discovery": {"screen_paths": paths, "screen_boost_rounds": 10},
+        "discovery": {"screen_paths": paths, "screen_boost_rounds": 3},
         "agent": {"run_dir": str(tmp_path / "agent")}})
     ws = Workspace.from_config(cfg)
     assert "trt" in ws.screen.columns and "trt" not in ws.base_features
     assert np.isfinite(ws.screener.base_score) and fake_ugboost["ibc"]
+    # The evaluation's trees, not screen_boost_rounds: the screen fits its very model.
+    assert ws.screener.num_boost_round == 10 and fake_ugboost["params"]["num_trees"] == 10
     assert "trt" not in pd.read_parquet(ws.write_base(tmp_path / "base.parquet")).columns
 
 
@@ -322,3 +419,37 @@ def test_an_older_evaluation_gets_accuracys_gain_from_its_report(tmp_path):
     gains = _accuracy_gains({"output_dir": str(tmp_path)})
     assert gains["base"] == 0 and abs(gains["loi__f"] - 0.05) < 1e-9
     assert _accuracy_gains({"output_dir": str(tmp_path / "none")}) == {}
+
+
+def test_a_metric_gain_on_the_results_is_made_from_the_two_values():
+    """A deviation that falls is a gain (+), one that rises a loss (-) - read from the
+    model's and base's values, whatever an evaluation stored as the gain."""
+    from agent.evaluate import _improvement
+
+    base = {"accuracy_deviation_test": 0.31, "accuracy_test": 0.80}
+    fell = {"accuracy_deviation_test": 0.29, "accuracy_deviation_gain_test": -0.02, "accuracy_test": 0.82}
+    assert _improvement("accuracy_deviation", fell, base) == pytest.approx(0.02)
+    assert _improvement("accuracy", fell, base) == pytest.approx(0.02)
+    rose = {"accuracy_deviation_test": 0.40}
+    assert _improvement("accuracy_deviation", rose, base) == pytest.approx(-0.09)
+
+
+def test_a_booster_starts_from_the_default_rate_so_an_early_stop_stays_calibrated():
+    # From xgboost 1.x's 0.5, a fit early stopping ends after a few trees still scores
+    # far above a 6% rate - and accuracy, a calibration metric, goes negative.
+    import numpy as np
+    import pandas as pd
+
+    from validation.metrics import calc_accuracy
+    from validation.model import fit_booster
+
+    rng = np.random.default_rng(0)
+    x, xv = rng.normal(size=(8000, 3)), rng.normal(size=(2000, 3))
+    rate = lambda m: 1 / (1 + np.exp(3 - m[:, 0]))                       # noqa: E731
+    y, yv = (rng.random(8000) < rate(x)).astype(float), (rng.random(2000) < rate(xv)).astype(float)
+    params = {"objective": "binary:logistic", "eval_metric": "auc", "eta": 0.05, "max_depth": 3}
+    fit = fit_booster({"train": x, "valid": xv}, {"train": y, "valid": yv}, ["a", "b", "c"], params,
+                      num_boost_round=300, early_stopping_rounds=30)
+    pred = fit.predictions["valid"]
+    assert abs(pred.mean() - y.mean()) < 0.01                       # the rate it was trained on
+    assert calc_accuracy(pd.DataFrame({"y": yv, "p": pred}), "y", "p") > 0     # from 0.5 it is negative

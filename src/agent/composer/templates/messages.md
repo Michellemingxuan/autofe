@@ -5,16 +5,19 @@ to move it on. Each `## name` below is one message; `{fields}` are filled in.
 Direction: {direction}
 
 ## explore
-No direction was given: this run is an open exploration of the task. Each round has a theme. Your first call is draw_theme - ideas given before it are sent back. A theme may be a pattern a reviewed case showed: then read that case first (wiki_read) - its findings say how the pattern looked in one customer. Then look at the data the theme needs, and let the round's ideas follow it. The next round draws a new theme - a walk across the task, not one idea circled.
+No direction was given: this run is an auto-discovery - an open exploration of the task. Each round has a theme. Your first call is draw_theme - ideas given before it are sent back. A theme may be a pattern a reviewed case showed: then read that case first (wiki_read) - its findings say how the pattern looked in one customer. Or a point the reviewed cases teach together: read it in its page, and a case or two that show it. Then look at the data the theme needs, and let the round's ideas follow it. The next round draws a new theme - a walk across the task, not one idea circled.
 
 ## cases
 This run is drawn from reviewed cases the analyst chose: {cases}, of {area}. Each round's theme is one of their patterns. Your first call is draw_theme - ideas given before it are sent back. Then read the case the pattern comes from (wiki_read): its findings say how the pattern looked in that customer. The area's other cases are held out of this run - be inspired by these cases, and look in the data for what the pattern needs. Let the round's ideas follow it; the next round draws another of their patterns.{note}
+
+## area_cases
+This run is drawn from the reviewed cases of {area} - all {n_cases} of them, chosen by the analyst for their area. Each round's theme is one of their patterns. Your first call is draw_theme - ideas given before it are sent back. Then read the case the pattern comes from (wiki_read), and others of {area} that show it too (wiki_search): their findings say how it looked in those customers. Let the cases inspire the round's ideas - what they have in common, and where one differs - and look in the data for what the pattern needs; ideas past them are welcome. The next round draws another of their patterns.{note}
 
 ## linkage
 Write and propose the linkage for the source '{source}'.
 
 ## ideas
-Stage 1 of 2 - ideas. This round leans on the engines **{focus}**: at least {min_focus} ideas come from them - call `engine` for their methods. Look at the data the direction needs (the tools are read-only here), then answer with your ideas - see Ideas first in your brief, and the ideas skill. Nothing is proposed in this stage.
+Stage 1 of 2 - ideas. This round leans on the engines **{focus}**: at least {min_focus} ideas come from them - call `engine` for their methods. {spread} Look at the data the direction needs (the tools are read-only here; call several at once when they do not depend on each other), then answer with your ideas - see Ideas first in your brief, and the ideas skill. Nothing is proposed in this stage.
 Already in this run's draw, from earlier runs, with their records: {loaded}. Give new ideas, not these again; to bring in another earlier idea, name it in `carry`.
 
 ## propose
@@ -30,7 +33,7 @@ This round's new ideas, the earlier rounds' and the earlier runs' ideas carried 
 2. Unsure of a column, a date format or how sparse the events are? Look first (run_probe) - a failed script costs an attempt, a probe does not.
 3. Propose it, naming the idea it tests:
    * L2 on a long source: summarise it first - `define_aggregate(name, source, period, description, code, window_days, key)`, the temporary features per transaction (`period="transaction"`, the events in the `window_days` before each as-of date) or per customer and day, week or month, grouped by the raw source's join `key` - the one its linkage recorded, unless you name another (no attempt spent) - unless an aggregate of this run already has what the measure needs. Build the feature on `sources["<aggregate>"]`.
-   * L1 (model columns only) / L2 (reads a source or an aggregate): `screen_feature(name, description, level, code, idea="<idea>")`. Name it for what it computes - `<measure>_<window>`, not the idea's name. If the reply says it reads like an earlier feature, resend with `differs="<what this measures that it does not>"`. Write whole-frame code: no loops over rows, ids or groups (`iterrows`, `apply(axis=1)`, `for ... in df.groupby(...)`) - they are refused before they run; the feature skill's "No loops" table has the replacement for each.
+   * L1 (model columns only) / L2 (reads a source or an aggregate): `screen_feature(name, description, level, code, idea="<idea>")`. Name it for what it computes - `<measure>_<window>`, not the idea's name. If the reply says it reads like an earlier feature, resend with `differs="<what this measures that it does not>"`. The run's first script waits for a `run_probe` of the frames it reads (columns, dtypes, a few rows) - look before you write. Write whole-frame code: no loops over rows, ids or groups (`iterrows`, `apply(axis=1)`, `for ... in df.groupby(...)`) - they are refused before they run; "Writing the code" in the feature skill covers the script - its "No loops" table gives the replacement for each.
    * L3: `screen_request(gap, sql, source_name, features, idea="<idea>")`, or `propose_new_data(...)` beyond every scope - then `challenge_request`.
 4. Read the reply before the next attempt:
    * refused (C0: same code, same meaning, same values; a name taken) - nothing was spent: change what it says, or move on;
@@ -59,5 +62,5 @@ This is a quite challenging task. Think out of the box: analyse why the earlier 
 Round {round} of ideas. So far: {budget}.
 Worked: {worked}.
 Failed: {failed}.
-This round leans on the engines **{focus}**: at least {min_focus} ideas come from them.
+This round leans on the engines **{focus}**: at least {min_focus} ideas come from them. {spread}
 Give {n} to {most} new ideas - none of the earlier ones - see Ideas first in your brief. Build on what worked; leave what failed, unless the reason says what would fix it. The earlier ideas stay in the draw: each attempt goes to whichever idea the draw puts first, new or earlier.

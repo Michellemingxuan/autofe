@@ -1,6 +1,8 @@
 import { navigate, type Page, type Route } from '../App'
 import { api } from '../api'
 import type { EvalSummary, QueuedRun, RunSummary, SourceState, Workspace } from '../types'
+import { analysesOf } from '../analyses'
+import { casesOnly } from '../mode'
 import s from './Rail.module.css'
 
 type Props = {
@@ -28,13 +30,13 @@ const STEPS: { page: Page; name: string;
     hint: (_, r) => `${r.length} direction${r.length === 1 ? '' : 's'} · ${r.reduce((n, x) => n + x.verified, 0)} verified` },
   { page: 'evaluate', name: 'Pools',
     hint: (_, r) => `${r.reduce((n, x) => n + x.verified, 0)} features · ${r.reduce((n, x) => n + (x.requests ?? 0), 0)} requests` },
-  { page: 'preliminary', name: 'Evaluate',
-    hint: (_, __, e) => `${e.length} evaluation${e.length === 1 ? '' : 's'}` },
+  { page: 'comparison', name: 'Evaluate',
+    // No model data: nothing is evaluated - Comparison alone, no count to give.
+    hint: (w, __, e) => casesOnly(w) ? 'comparison of the cases' : `${e.length} evaluation${e.length === 1 ? '' : 's'}` },
 ]
 
 // The pages under step 3 - what the directions made - and under step 4.
 const POOLS: Page[] = ['evaluate', 'requests']
-const EVALUATE: Page[] = ['preliminary', 'results', 'inference']
 
 const when = (ts: number) => new Date(ts * 1000).toLocaleString([], {
   month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
@@ -42,6 +44,8 @@ const when = (ts: number) => new Date(ts * 1000).toLocaleString([], {
 
 /** The dark rail: the four steps, and what each has made so far. */
 export function Rail({ route, workspace, runs, queue, onUnqueue, evaluations, onBoard, onLogo }: Props) {
+  const analyses = analysesOf(workspace)
+  const evaluate = analyses.map((a) => a.page as Page)
   return (
     <aside className={s.rail}>
       <div className={s.brand} title={workspace?.name ? `workspace: ${workspace.name}` : undefined}>
@@ -59,8 +63,9 @@ export function Rail({ route, workspace, runs, queue, onUnqueue, evaluations, on
           <button key={step.page}
                   className={`${s.step} ${route.page === step.page
                     || (step.page === 'evaluate' && POOLS.includes(route.page))
-                    || (step.page === 'preliminary' && EVALUATE.includes(route.page)) ? s.stepOn : ''}`}
-                  onClick={() => navigate(step.page)}>
+                    || (step.page === 'comparison' && evaluate.includes(route.page)) ? s.stepOn : ''}`}
+                  // Evaluate opens the first analysis this use case runs.
+                  onClick={() => navigate(step.page === 'comparison' ? evaluate[0] ?? 'results' : step.page)}>
             <span className={s.stepNum}>{i + 1}</span>
             <span className={s.stepText}>
               <span className={s.stepName}>{step.name}</span>
@@ -128,19 +133,14 @@ export function Rail({ route, workspace, runs, queue, onUnqueue, evaluations, on
         </div>
       )}
 
-      {EVALUATE.includes(route.page) && (
-        <>
-          <div className={s.subnav}>
-            <button className={`${s.subItem} ${route.page === 'preliminary' ? s.subOn : ''}`}
-                    onClick={() => navigate('preliminary')}
-                    title="Pool features on the target cases against non-cases - before any evaluation: group statistics, and curves before the event">Preliminary results</button>
-            <button className={`${s.subItem} ${route.page === 'results' ? s.subOn : ''}`}
-                    onClick={() => navigate('results')}>Metrics results</button>
-            <button className={`${s.subItem} ${route.page === 'inference' ? s.subOn : ''}`}
-                    onClick={() => navigate('inference')}
-                    title="The target cases, scored by base and by every evaluated model">Inference results</button>
-          </div>
-        </>
+      {evaluate.includes(route.page) && (
+        <div className={s.subnav}>
+          {/* The analyses this use case runs (Setup › Evaluation › Analyses). */}
+          {analyses.map((a) => (
+            <button key={a.name} className={`${s.subItem} ${route.page === a.page ? s.subOn : ''}`}
+                    onClick={() => navigate(a.page as Page)} title={a.help}>{a.label}</button>
+          ))}
+        </div>
       )}
 
       <button className={s.boardBtn} onClick={onBoard}

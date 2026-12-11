@@ -27,7 +27,7 @@ from typing import Any
 
 __all__ = ["main"]
 
-HOME = "customer_management/cards"
+HOME = "credit_risk/cards"
 MODEL = "demo_model"
 QUERIES = {"mechanism": "payments falling behind spend before default",
            "analogy": "an account that goes quiet, then spends everything at once",
@@ -47,7 +47,7 @@ SIGNALS = """## Payments
 RAW = """---
 source: collections team, case reviews (made up for the demo)
 ---
-## KB [customer_management/cards]
+## KB [credit_risk/cards]
 - Cash advances taken week after week, each larger than the last, precede charge-off.
 - A sudden fall in the revolving payment rate is a cliff, not a slope - and a stronger signal than a slow slide.
 - Customers who recover from a minimum-pay slide usually keep paying more than the minimum on at least one other card.
@@ -55,7 +55,7 @@ source: collections team, case reviews (made up for the demo)
 ## KB [fraud]
 - In account takeover, contact details change days before the first large spend.
 
-## Case C-9001 [customer_management/cards]
+## Case C-9001 [credit_risk/cards]
 Long-tenured customer. Paid in full for years, slid to the minimum over five months,
 then drew cash advances weekly and charged off. The model's score stayed low until the
 first missed payment: it reads utilisation and delinquency, not the cash pattern.

@@ -80,8 +80,8 @@ Prose - an overview, a page's introduction, a case's Findings - is edited as tex
 (add_to_page, change_in_page, delete_from_page). Index pages hold no points.
 
 Pages, by id (the path without .md). There are four domains - underwriting,
-customer_management, fraud and marketing - and each has subdomains: one use case
-each, a product, portfolio or model (customer_management/cdss_us_sbs).
+credit_risk, fraud and marketing - and each has subdomains: one use case
+each, a product, portfolio or model (credit_risk/cdss_us_sbs).
 * domains/<domain>/index - a domain: an overview, links to its subdomains
 * domains/<domain>/<page> - what holds across the domain's subdomains
 * domains/<domain>/<subdomain>/index - a subdomain: an overview, its routes and
@@ -89,7 +89,7 @@ each, a product, portfolio or model (customer_management/cdss_us_sbs).
 * domains/<domain>/<subdomain>/<page> - a subpage: one concept, mechanism or set of
   signals
 * domains/<domain>/<subdomain>/cases/<case id> - one reviewed case, named by its id
-  as the material gives it (domains/customer_management/cdss_us_sbs/cases/CR-20931),
+  as the material gives it (domains/credit_risk/cdss_us_sbs/cases/CR-20931),
   in three sections:
     ## Key points - the case in a few lines: what happened, what the model saw
     ## Findings - the facts, as reviewed: the behaviour, its timing, the signals
@@ -108,7 +108,7 @@ How to work:
    on, change what it corrects, delete what it shows wrong or what another page
    already says. Create a page only for what no page covers; delete a page that
    has become redundant. Never write the same thing twice.
-3. File it where it belongs: the domain - underwriting, customer_management, fraud
+3. File it where it belongs: the domain - underwriting, credit_risk, fraud
    or marketing; there are no others - and the subdomain of the use case it is
    about. A new subdomain gets an index page, linked from its domain's index.
    What holds across a domain's subdomains goes on a page of the domain itself.
@@ -226,11 +226,12 @@ def _run_keeper(cfg: Any, keeper: Keeper, prompt: str, max_turns: int = MAX_TURN
     """The keeper as an SDK agent: its tools bound to the Keeper, until it finishes."""
     from agents import Agent, StopAtTools
 
-    from agent.llm import build_model, run_sync
+    from agent.llm import build_model, model_settings, run_sync
     from agent.llm_trace import TraceHooks, store_for
 
     agent = Agent(name="wiki_keeper", instructions=KEEP,
                   model=build_model(cfg.agent.llm, log_dir=Path(cfg.agent.run_dir) / "llm_logs"),
+                  model_settings=model_settings(cfg.agent.llm),
                   tools=for_keeper(keeper),
                   tool_use_behavior=StopAtTools(stop_at_tool_names=[END_TOOL]))
     hooks = TraceHooks(store_for(cfg), f"wiki_keeper_{time.strftime('%Y%m%d_%H%M%S')}",
@@ -243,11 +244,12 @@ def _ask(cfg: Any, name: str, prompt: str, output: type[BaseModel]) -> Any:
     from agents import Agent
 
     from agent.agent import FirstAnswer
-    from agent.llm import build_model, run_sync
+    from agent.llm import build_model, model_settings, run_sync
     from agent.llm_trace import TraceHooks, store_for
 
     agent = Agent(name=name, instructions="Answer with the structured output asked for.",
                   model=build_model(cfg.agent.llm, log_dir=Path(cfg.agent.run_dir) / "llm_logs"),
+                  model_settings=model_settings(cfg.agent.llm),
                   output_type=FirstAnswer(output))
     hooks = TraceHooks(store_for(cfg), f"{name}_{time.strftime('%Y%m%d_%H%M%S')}", name, kind=name)
     return run_sync(agent, prompt, max_turns=2, hooks=hooks).final_output

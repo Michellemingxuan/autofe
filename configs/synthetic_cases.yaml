@@ -1,0 +1,57 @@
+# synthetic_cases - the no-model mode (src/agent/modes.py): the target cases are all
+# the data. No model dataset, nothing screened: a feature is verified once its script
+# runs on the cases; the only analysis is Comparison, both groups from the cases' file.
+#
+#   PYTHONPATH=src python -m agent.synthetic data/synthetic_agent   # writes cases_only/ too
+#   PYTHONPATH=src python -m agent.server -c configs/synthetic_cases.yaml
+#
+# Planted: half the cases (default = 1) pay back less and less of what they spend;
+# the other half (default = 0) stay steady.
+
+run:
+  name: synthetic_cases
+  output_dir: outputs
+  seed: 42
+  n_jobs: 1
+
+data:
+  no_model: true                            # the cases only
+  target: default                           # in the cases' rows: 1 a positive case, 0 a negative
+  id_cols: [id]
+  id_format: "<customer_id>_<dt>_<marker>; dt is the as-of date as YYYYMMDD; customer_id joins to the tables' customer_id"
+
+discovery:
+  task_description: "Find features that tell the cases that default from those that do not, and that react before the default."
+  additional_data:
+    linkage_dir: data/synthetic_agent/cases_only_linkage
+    scopes:                                 # where data requests may pull from - in the cases' folder
+      CAS:
+        glob: "*_flagged.csv"
+        sql_dialect: BigQuery
+    target_cases:
+      dir: data/synthetic_agent/cases_only  # all the data: the rows, and each table beside its sample JSON
+      rows: transactions.csv                # the cases' rows
+      id_template: "{customer_id}_{trans_dt:%Y%m%d}_{marker}"
+      case_column: customer_id
+      time_column: trans_dt
+
+agent:
+  engine: pandas
+  linkage_engine: pandas
+  max_intents: 5
+  run_dir: outputs/agent_cases
+  wiki:
+    domain: credit_risk/cdss_us_sbs
+    cross_domain_cases: summary
+    case_domain: credit_risk/cdss_us_sbs   # Discover's reviewed cases: of this subdomain only
+  llm:
+    backend: openai
+    model: gpt-4.1
+  models: [gpt-4.1, gpt-4.1-mini, gpt-5]
+
+# The analyses under Evaluate (src/agent/analyses.py): with no model, only those that
+# need none - comparison.
+analyses: [comparison]
+
+model:
+  task: binary                              # what the target is - for Comparison's groups

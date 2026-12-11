@@ -1,8 +1,8 @@
 ---
-title: Customer management
+title: Credit risk
 summary: Managing accounts already on the book - limits, authorisations, collections - from how customers behave on them.
 ---
-# Customer management
+# Credit risk
 
 Accounts already open: the customer's own behaviour - spend, payments,
 utilisation, delinquency - is the main evidence, with the bureau beside it.

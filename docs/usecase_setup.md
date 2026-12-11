@@ -11,6 +11,7 @@ built in, in the use case's own plugins file (section 2).
 | To change | Key in the config | Also on |
 |---|---|---|
 | the model: family, task, parameters | `model.family`, `model.task`, `model.params` | Setup › Evaluation |
+| where trained models are kept (a bucket, for big ones) | `model.store` | |
 | what it predicts, and a treatment | `data.target`, `data.treatment` | Setup › Model dataset |
 | the base model's columns | `features.base` | |
 | the data | `data.paths`, `discovery.screen_paths`, `data.id_cols`, `data.id_format` | Setup › Model dataset |
@@ -22,7 +23,9 @@ built in, in the use case's own plugins file (section 2).
 | **the metrics the verdict judges on** (Evaluate) | `verdict.metrics` - unset: the screen's (docs/verdict_rules.md) | Setup › Evaluation |
 | how complex a feature may be | `agent.max_complexity` | Discover, per run |
 | the model's home in the wiki | `agent.wiki.domain` | |
-| the target cases, Preliminary results | `discovery.additional_data.target_cases` | Setup › Inference; Preliminary |
+| where Discover's reviewed cases come from (all of them, or chosen by id) | `agent.wiki.case_domain` - one `<domain>/<subdomain>`; unset: the home | |
+| **which analyses Evaluate runs** | `analyses: [comparison, metrics, segments, inference]` - unset: those the task fits | |
+| the target cases, Comparison | `discovery.additional_data.target_cases` | Setup › Inference; Comparison |
 | a metric that is not built in | `plugins: [usecases/<use_case>/metrics.py]` | |
 
 Left unset, the metrics follow the model family: a ugboost model measures and
@@ -68,6 +71,25 @@ needed; `analysis.metrics` and `agent.screen_metrics` override them.
 A ugboost model is saved as PMML (`models/<variant>.pmml`); it gives no per-row
 contributions, so its features have no SHAP rank.
 
+### Models in the bucket
+
+A model with thousands of trees is too big to keep in every evaluation's folder.
+With `model.store.uri` set, each trained model goes to the bucket instead - a
+ugboost model streamed up as PMML, with no local copy - and the models folder keeps
+a pointer, `models/<variant>.pmml.gcs`, holding its gs:// uri. Inference downloads
+a model for the moment it scores; SHAP downloads only for a family that gives
+contributions (not ugboost). The object goes to `<uri>/<the evaluation's folder>/<variant>.pmml`.
+
+```yaml
+model:
+  store:
+    uri: gs://<bucket>/<prefix>/model_agent/<use_case>
+    tools_path: <the folder with the upload_to_gcs tool and gcs_data_manager>
+    module: null             # the tool's module; null: the one in tools_path with upload_to_gcs
+```
+
+Deleting an evaluation removes its pointers, not the objects in the bucket.
+
 ## 2. The plugins file: metrics, statistics, families
 
 ```yaml
@@ -107,7 +129,7 @@ A metric is `fn(df, true_col, pred_col) -> float` on one split; a statistic is
 `validation.families.ModelFamily`, decorated with `@model_family("name")`. The
 frontend reads them all from `/api/plugins`: each metric becomes a "Δ <label>"
 column on Metrics results (and in the CSV), each statistic a column on
-Preliminary results - with its help as the tooltip and its file named.
+Comparison - with its help as the tooltip and its file named.
 
 ### What the screen gates on
 
@@ -163,7 +185,7 @@ The checked SQL is kept per feature (`<run_dir>/warehouse/`, and the evaluation'
 is translated once, until its code or the tables change. Progress shows in the
 evaluation's log (`sql_checked` per draft).
 
-## 4. The cases on Preliminary results
+## 4. The cases on Comparison
 
 ```yaml
 discovery:
@@ -173,7 +195,7 @@ discovery:
       compare: [credit_loss_prob]           # optional: the columns compared with at first
 ```
 
-Preliminary results come first under Evaluate and need no evaluation; nothing on
+Comparison (once called Preliminary results) needs no evaluation; nothing on
 the page needs setting first. Pick features from the pool. Positive: the target
 cases, each feature computed on their histories as an evaluation would (kept per
 feature, until its code or the cases' files change). Negative: as many customers
@@ -190,7 +212,65 @@ page; each feature and each compared column can be shown or hidden. Normalised,
 every series is in the non-cases' standard deviations from their mean, so a
 feature and a score read on one axis.
 
-## 5. On the Setup page
+## 5. The analyses under Evaluate
+
+Evaluation is a set of analyses, each a page under Evaluate. A use case picks
+which it runs in its config (`analyses:`); left unset, it runs those its task fits.
+
+| Analysis | Shows | Needs | Tasks |
+|---|---|---|---|
+| `comparison` | pool features on the target cases against as many non-cases (section 4) | cases, no model | all |
+| `metrics` | each evaluated feature's gain over base on test / OOT | an evaluation | all |
+| `segments` | Segmentation results: evaluated features picked one by one (each by its latest evaluation), within segments of test / OOT - a column cut at the points typed (its quartiles to start) or by its values, and any of those pieces split again by a second column with its own points ("a < 0.08 · b < 0.1", "a < 0.08 · b ≥ 0.1", "a ≥ 0.08"); rows in no segment, a row of their own; per segment base's figures and each feature's gain on the Metrics page's metrics (Gini, capture at each share, accuracy and those measured beside them), the whole of test first; once an inference has run on the evaluation, the target cases last (each at its last row: with no outcome in their rows, capture is the share of cases flagged past each model's top-share cutoff of test) | an evaluation | all |
+| `inference` | the target cases scored by base and each evaluated model: how much earlier the new one flags them | an evaluation and the cases | binary |
+
+An evaluation keeps every model's score on each test row (`predictions.parquet`
+in its folder) - what Segmentation cuts; evaluations from before it have none.
+
+To add an analysis: register it in `src/agent/analyses.py` (its name, label,
+page, what it needs, the tasks it fits), write its backend (a module under
+`src/agent`, an endpoint in `src/agent/server.py`) and its page (a component in
+`web/src/components`, named in `web/src/analyses.tsx`). Setup and the Evaluate
+menu list it from the registry.
+
+### A use case with no model: the cases only
+
+A no-model use case has a config of its own - `configs/synthetic_cases.yaml` is
+one, on the synthetic cases (`python -m agent.synthetic` writes them to
+`data/synthetic_agent/cases_only`):
+
+```yaml
+data:
+  no_model: true
+  target: default         # in the cases' rows: 1 a positive case, 0 a negative
+discovery:
+  additional_data:
+    target_cases:
+      dir: data/<use_case>/cases            # the rows, and each table beside its sample JSON
+      rows: transactions.csv
+```
+
+```bash
+PYTHONPATH=src python -m agent.server -c configs/synthetic_cases.yaml
+```
+
+What the two modes share and where they differ is written out in `src/agent/modes.py`
+(and `web/src/mode.ts` for the app).
+
+The target cases' folder (`target_cases.dir`) is all the data - no additional data
+folder: their rows file (`target_cases.rows`) gives the cases, its numeric columns
+the base columns (not the parts of their id); every other table there, each beside
+its sample JSON (`<name>_data_sample.json`) and with a case-id column, is a source,
+linked to the cases as any source is. Discover builds features on the cases and
+screens nothing - it shows no screening metrics: a feature is verified once its
+script runs and gives the cases values. Only Comparison is offered, and both its
+groups come from the cases' file - a case whose target is 1 on any row is
+positive, one whose rows are all 0 negative, as many negatives as positives; a
+file with no target column shows the cases alone. Setup shows only the task, the
+cases (their folder, their rows, their tables) and the scope data requests draw on -
+its variable lists in the cases' folder too (`discovery.additional_data.scopes`).
+
+## 6. On the Setup page
 
 Everything above can also be set on the Setup page, without editing the YAML:
 **Evaluation pipeline** has the model family, task, treatment column, the model

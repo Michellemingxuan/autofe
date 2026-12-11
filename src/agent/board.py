@@ -56,7 +56,10 @@ __all__ = ["idea_of", "idea_for", "feature_evidence", "idea_standing", "run_idea
            "one_per_family", "carry_candidates", "carry_ideas", "session_ideas",
            "order_ideas", "round_board", "board_rows", "prompt_board"]
 
-_NO_EVIDENCE = (r"^script failed", r"^build\(\) returned")
+# A failed script, or a constant built - most often a mistake in the script, not
+# word on the idea.
+_NO_EVIDENCE = (r"^script failed", r"^build\(\) returned",
+                r"^(no screen row has a value|every screen row has the same value)")
 
 
 def idea_of(name: str, ideas: list[dict[str, Any]]) -> str:

@@ -40,7 +40,7 @@ from agent.board import idea_for, idea_of, order_ideas, round_board, session_ide
 from agent.aggregates import linkage_time_column
 from agent.checks import code_fingerprint, model_checks, nearest_meaning
 from agent.complexity import LEVELS as COMPLEXITY, construction, over as over_cap
-from agent.execution import check_code, check_loops, pitfall
+from agent.execution import check_code, check_columns, check_loops, check_pandas, pitfall
 from agent.memory import earlier_features, save_values, same_feature
 from agent.model_history import history_of
 from agent.session import FEATURE_LEVELS, Session
@@ -50,6 +50,41 @@ from agent.tools.linkage import ensure_linked
 __all__ = ["screen_feature"]
 
 log = logging.getLogger(__name__)
+
+
+def known_columns(session: Session) -> frozenset[str]:
+    """Every column a feature's frames can have: the model rows' (not the target),
+    each allowed source's - its own and what its linkage adds - the run's aggregates',
+    and the frames' names. Kept on the session until an aggregate is added."""
+    import ast
+
+    from agent._child import _schema
+
+    ws = session.ws
+    key = tuple(sorted(session.aggregates))
+    cached = getattr(session, "_known_columns", None)
+    if cached and cached[0] == key:
+        return cached[1]
+    known = {c for c in ws.screen.columns if c != ws.target} | {ws.id_col, "as_of"}
+    for name, path in session.raw_paths().items():
+        source = ws.sources()[name]
+        known |= {name, *source.columns}
+        try:
+            known |= set(_schema(path))
+        except Exception:  # noqa: BLE001 - its catalog columns stand
+            pass
+        linkage = ws.linkage_path(name)
+        if linkage.exists():                       # the columns link() makes
+            try:
+                known |= {n.value for n in ast.walk(ast.parse(linkage.read_text()))
+                          if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+            except SyntaxError:
+                pass
+    for name, entry in session.aggregates.items():
+        known |= {name, *entry.get("columns", [])}
+    found = frozenset(known)
+    session._known_columns = (key, found)
+    return found
 
 
 def screen_feature(session: Session, name: str, description: str, level: str,
@@ -110,7 +145,9 @@ def screen_feature(session: Session, name: str, description: str, level: str,
 
     # The code guard reads the script without running it: a refusal costs nothing,
     # like every other check above. (run_code applies it again, for every mode.)
-    if (problem := check_code(code) or check_loops(code)):
+    if (problem := check_code(code) or check_loops(code) or check_pandas(code, "feature")
+            or check_columns(code, known_columns(session),
+                             f"The id column is {ws.id_col!r}; each frame's columns are in catalog.")):
         return {"ok": False, "error": f"{problem}. Nothing was spent."}
 
     # The run's complexity cap, from the code alone: nothing runs for a feature above it.
@@ -164,28 +201,11 @@ def screen_feature(session: Session, name: str, description: str, level: str,
                     "budget": session.budget()}
         save_values(session, name, values)
         entry["coverage"] = round(float(pd.notna(values).mean()), 4)
-        # C1 and C2 - on the built values, before the fit.
-        measured, failed = model_checks(ws.screener, values, ws.cfg.agent.checks)
-        entry["checks"].update(measured)
-        if (empty := _empty(values, used + summarised, len(ws.screen))):
-            entry["reason"] = empty               # a fit on it would say +0.0000, and nothing why
-            # Not a failure: the sample may hold no row the condition meets, the full data
-            # may. Kept - not verified, not counted - for an evaluation to test.
-            entry["unmeasured"] = True
-            # What the columns it reads hold: a threshold no row reaches shows here.
-            inputs = _inputs(session, (complexity or {}).get("input_columns") or [], used + summarised)
-        elif failed:
-            entry["reason"] = failed
+        # Verified by the mode (agent.modes): screened against base, or by running.
+        if ws.mode.screened:
+            inputs = _screen(session, entry, name, values, complexity, used + summarised)
         else:
-            entry["checks"]["passed"] = True
-            screened = ws.screener.evaluate_values(name, values)
-            entry.update(delta=screened.delta, base_score=screened.base_score,
-                         candidate_score=screened.candidate_score,
-                         capture_gain=screened.extras.get("capture_delta"))
-            entry["gains"] = _gains(screened, p.screen_metrics) if screened.ok else {}
-            entry["reason"] = (screened.error or "screen failed") if not screened.ok \
-                else _below_gates(session, entry, p)
-            entry["verified"] = screened.ok and not entry["reason"]
+            _ran(entry, values)
 
     session.ledger.append(entry)
     session.save_ledger()
@@ -304,6 +324,47 @@ def _history_twin(name: str, description: str, past: list[dict[str, Any]],
     return near if near is not None and limit is not None and overlap >= limit else None
 
 
+def _screen(session: Session, entry: dict[str, Any], name: str, values: Any,
+            complexity: dict[str, Any] | None, read: list[str]) -> dict[str, str]:
+    """Model mode: the checks on the built values - constant, C1, C2 - then the
+    screen's fit - verified when its gains clear the run's screening metrics. A
+    feature with one value (or none) on every screen row fails the constant check,
+    with what the columns it read hold (returned)."""
+    ws, p = session.ws, session.params
+    if (empty := _empty(values, read, len(ws.screen))):
+        entry["reason"] = empty               # a fit on it would say +0.0000, and nothing why
+        entry["checks"]["constant"] = True
+        # What the columns it reads hold: a threshold no row reaches shows here.
+        return _inputs(session, (complexity or {}).get("input_columns") or [], read)
+    entry["checks"]["constant"] = False
+    measured, failed = model_checks(ws.screener, values, ws.cfg.agent.checks)
+    entry["checks"].update(measured)
+    if failed:
+        entry["reason"] = failed
+        return {}
+    entry["checks"]["passed"] = True
+    screened = ws.screener.evaluate_values(name, values)
+    entry.update(delta=screened.delta, base_score=screened.base_score,
+                 candidate_score=screened.candidate_score,
+                 capture_gain=screened.extras.get("capture_delta"))
+    entry["gains"] = _gains(screened, p.screen_metrics) if screened.ok else {}
+    entry["reason"] = (screened.error or "screen failed") if not screened.ok \
+        else _below_gates(session, entry, p)
+    entry["verified"] = screened.ok and not entry["reason"]
+    return {}
+
+
+def _ran(entry: dict[str, Any], values: Any) -> None:
+    """No-model mode: nothing to screen against - a feature whose script ran and gave
+    the cases values is verified; the checks are the code's."""
+    present = pd.Series(values).dropna()
+    entry["checks"]["passed"] = not present.empty
+    entry["verified"] = not present.empty
+    entry["reason"] = "" if not present.empty else f"{_EMPTY} - no case got a value"
+    if present.nunique() == 1:
+        entry["note"] = f"every case has the same value ({present.iloc[0]!r})"
+
+
 def _simpler(session: Session, counts: dict[str, Any], cap: str, summarised: list[str]) -> list[str]:
     """How to bring a feature under the cap - one step per count that is over."""
     from agent.complexity import LIMITS
@@ -403,10 +464,9 @@ _EMPTY = "no screen row has a value"
 
 
 def _empty(values: Any, read: list[str], rows: int) -> str:
-    """Why a feature cannot be measured on the screen, when it has no value or one
-    value on every screen row. The screen is a sample: a rare condition may meet no
-    row of it and still occur in the full data - so the feature is kept, unmeasured,
-    for an evaluation; but a common one that meets no row is a mistake."""
+    """The constant check: why a feature cannot be measured, when it has no value or
+    one value on every screen row - most often a mistake (a window, a key or a
+    threshold no row meets); at best a condition too rare to tell anything."""
     present = pd.Series(values).dropna()
     if present.empty:
         what = _EMPTY
@@ -414,14 +474,16 @@ def _empty(values: Any, read: list[str], rows: int) -> str:
         what = f"every screen row has the same value ({present.iloc[0]!r})"
     else:
         return ""
-    return (f"{what} - nothing to measure on the {rows:,} screen rows: what it flags meets fewer "
-            f"than 1 in {rows:,} of them. Kept as unmeasured - not verified and not counted "
-            "toward the target, but an evaluation can test it on the full data. If what it "
-            "measures is rare by design, move on to the next idea. If most customers should "
-            "have a value, it is a mistake: `inputs` shows what the columns it reads hold (a "
-            "threshold no row reaches)"
+    return (f"{what} - the constant check: nothing to measure on the {rows:,} screen rows "
+            f"(what it flags meets fewer than 1 in {rows:,} of them). Not verified. If most "
+            "customers should have a value, it is a mistake: `inputs` shows what the columns "
+            "it reads hold (a threshold no row reaches)"
             + (f", or probe what {', '.join(read)} gives the screen ids (rows, keys, dates "
-               "against as_of) and what the script keeps of it." if read else "."))
+               "against as_of) and what the script keeps of it." if read else ".")
+            + (" No value at all is most often one of two slips: a Series indexed by the id "
+               "put into a frame with a plain index (map it by the id instead), or a window "
+               "over more of a customer's base rows than base holds (the brief says how "
+               "many - read a source for a history)." if present.empty else ""))
 
 
 def _inputs(session: Session, columns: list[str], read: list[str]) -> dict[str, str]:
@@ -479,14 +541,10 @@ def lessons(ledger: list[dict[str, Any]]) -> list[str]:
                         if (m := re.search(r"against the existing column '([^']+)'"
                                            r"|with the model column `([^`]+)`", e.get("reason") or "")))
     below = sum(1 for e in ledger if "is not above" in str(e.get("reason", "")))
-    sparse = sum(1 for e in ledger if e.get("coverage") is not None and e["coverage"] < 0.05)
     out = [f"{n} features were redundant with `{col}` - a ratio, difference or rescaling of it "
            "re-derives it; build on other columns" for col, n in redundant.items() if n >= 2]
     if below >= 3:
         out.append(f"{below} features did not beat base - change the signal, not the window")
-    if sparse >= 2:
-        out.append(f"{sparse} features were almost always missing - the event they need is rare; "
-                   "measure something most customers have")
     return out
 
 

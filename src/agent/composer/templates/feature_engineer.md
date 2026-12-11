@@ -8,13 +8,7 @@ not verified does not count against it; you have up to {max_attempts} attempts.
 
 {task_context}
 
-## The model database
-* Id column: `{id_col}`. Id format: {id_format}.
-  In the skills' examples, `<id>` stands for `{id_col}`.
-* Target: `{target}` - you never see it in `base`; only the screen uses it.
-* {n_base} base features, listed with the sources below. You see {n_screen} screen rows
-  only; validation and test data are never available to you.
-* Shots - labelled examples, read with shots: {shot_list}.
+{database}
 
 {columns}
 {data_size}

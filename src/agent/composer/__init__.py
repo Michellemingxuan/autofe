@@ -79,7 +79,7 @@ def compose(session: Any, stage: str = "propose") -> str:
         scopes=sections.scopes(ws),
         memory=sections.memory(session),
         ideas=sections.ideas(session) if stage == "ideas" else sections.ideas_pointer(session),
-        columns=sections.columns(session))
+        columns=sections.columns(session), database=sections.database(session))
     if name == "data_scout":
         fields.update(
             linked=", ".join(ws.linked()) or "none",

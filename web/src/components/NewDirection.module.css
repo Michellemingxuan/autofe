@@ -45,7 +45,6 @@
 .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .fieldLabel { font-weight: 600; color: var(--j-ink-2); display: flex; flex-direction: column; gap: 1px; }
-.fieldHint { font-weight: 400; font-size: var(--j-fs-meta); color: var(--j-ink-4); }
 .field input[type='number'], .field select {
   border: 1px solid var(--j-border-strong); border-radius: var(--j-radius-ctl);
   padding: 6px 9px; background: var(--j-surface); width: 100%;
@@ -64,7 +63,6 @@
 .level input { margin-top: 2px; }
 .levelText { display: flex; flex-direction: column; gap: 2px; }
 .levelTitle { font-weight: 600; color: var(--j-ink); font-size: var(--j-fs-sm); }
-.levelHint { font-size: var(--j-fs-meta); color: var(--j-ink-4); line-height: 1.35; }
 
 .sources { display: flex; flex-direction: column; gap: 4px; }
 .source { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--j-border-soft); cursor: pointer; }
@@ -106,23 +104,6 @@
 .dialogActions button { padding: 8px 14px; }
 .dialogActions .start { flex: none; }
 
-.cases { border: 1px solid var(--j-line, #e2e8f0); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
-.casesHead { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: var(--j-fs-sm); font-weight: 600; color: var(--j-ink-2, #334155); }
-.caseCount { font-weight: 400; font-size: var(--j-fs-meta); color: var(--j-ink-4); }
-.caseInput { width: 100%; box-sizing: border-box; border: 1px solid var(--j-border-strong); border-radius: var(--j-radius-ctl); padding: 6px 9px; font: inherit; font-family: var(--j-mono, ui-monospace, monospace); font-size: var(--j-fs-sm); resize: vertical; background: var(--j-surface); color: var(--j-ink); }
-.caseMark { font-size: var(--j-fs-sm); width: 14px; flex: none; }
-.caseOn .caseMark { color: var(--j-accent-deep); }
-.caseMiss { border-color: var(--j-border); }
-.caseMiss .caseMark { color: var(--j-danger); }
-.caseArea { margin-left: 8px; font-size: var(--j-fs-meta); color: var(--j-ink-4); background: var(--j-chip); border-radius: var(--j-radius-pill); padding: 0 6px; }
-.caseNear { margin-left: 6px; border: 1px solid var(--j-accent-line); background: var(--j-surface); color: var(--j-accent-deep); border-radius: var(--j-radius-pill); padding: 0 7px; font-family: var(--j-mono, ui-monospace, monospace); font-size: var(--j-fs-meta); cursor: pointer; }
-.caseWarn { color: var(--j-warn-ink); background: var(--j-warn-bg); padding: 6px 10px; border-radius: 8px; font-size: var(--j-fs-sm); }
-.caseList { display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow-y: auto; }
-.case { display: flex; gap: 8px; align-items: flex-start; padding: 6px 8px; border-radius: 8px; border: 1px solid transparent; }
-.caseOn { border-color: var(--j-accent-line); background: var(--j-accent-soft); }
-.caseText { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.caseTitle { font-size: var(--j-fs-sm); color: var(--j-ink-2, #334155); }
-.casePatterns { font-size: var(--j-fs-meta); color: var(--j-ink-4); }
 .metrics { display: flex; flex-direction: column; gap: 6px; }
 .metricChips { display: flex; flex-wrap: wrap; gap: 6px; }
 .metricChip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border: 1px solid var(--j-border-strong); border-radius: var(--j-radius-pill); font-size: var(--j-fs-sm); cursor: pointer; }
@@ -131,3 +112,24 @@
 .metricGate { display: flex; align-items: center; gap: 8px; font-size: var(--j-fs-sm); color: var(--j-ink-3); }
 .metricGate span { white-space: nowrap; min-width: 190px; }
 .metricGate input { width: 110px; }
+
+/* ── the direction: guided (a direction, cases) or auto-discovery ── */
+.dirHead { display: flex; gap: 16px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
+.dirIntro { flex: 1 1 320px; display: flex; flex-direction: column; gap: 6px; }
+.modeSwitch { display: inline-flex; padding: 3px; gap: 2px; background: var(--j-surface-soft); border: 1px solid var(--j-border); border-radius: 10px; flex: none; }
+.modeSwitch button { border: none; background: transparent; color: var(--j-ink-3); padding: 6px 12px; border-radius: 8px; font: inherit; font-size: var(--j-fs-sm); font-weight: 500; cursor: pointer; white-space: nowrap; }
+.modeSwitch .modeOn { background: var(--j-surface); color: var(--j-accent-deep); font-weight: 600; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08); }
+.guided { position: relative; }
+.guidedInputs { display: flex; flex-direction: column; gap: 12px; transition: opacity .15s; }
+.paused .guidedInputs { opacity: 0.4; pointer-events: none; user-select: none; }
+.pausedPill { position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%); display: flex; align-items: center; gap: 10px; padding: 8px 16px; background: var(--j-surface); border: 1px solid var(--j-border); border-radius: var(--j-radius-pill); box-shadow: 0 6px 24px rgba(15, 23, 42, 0.12); font-size: var(--j-fs-sm); color: var(--j-ink); white-space: nowrap; }
+.pausedPill button { border: none; background: transparent; color: var(--j-accent); text-decoration: underline; font: inherit; font-weight: 600; cursor: pointer; padding: 0; }
+.pausedDot { width: 8px; height: 8px; border-radius: 50%; background: var(--j-accent); }
+.autoNote { font-size: var(--j-fs-sm); color: var(--j-accent-deep); background: var(--j-accent-soft); border: 1px solid var(--j-accent-line); border-radius: 8px; padding: 7px 11px; line-height: 1.45; }
+.panel { border: 1px solid var(--j-border); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; background: var(--j-surface-soft); }
+.panelMain { border-color: var(--j-accent-line); }
+.panelHead { display: flex; align-items: center; gap: 8px; }
+.bolt { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; background: var(--j-accent); color: white; flex: none; }
+.panelTitle { font-size: var(--j-fs-h3); font-weight: 600; color: var(--j-ink); }
+.examplesLabel { font-size: var(--j-fs-meta); color: var(--j-ink-4); align-self: center; }
+.unit { font-size: var(--j-fs-meta); color: var(--j-ink-4); }

@@ -73,4 +73,5 @@ def run_probe(session: Session, code: str, purpose: str = "") -> dict[str, Any]:
                             sources={**session.linked,     # an aggregate reads as a feature reads it
                                      **{a: spec["path"] for a, spec in session.aggregates.items()}})
     session.failed_streak = 0                      # it looked: the next screen may go
+    session.probed = True
     return result.for_agent()

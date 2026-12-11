@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { api, usePolled } from '../api'
 import type { BoardRow } from '../types'
+import { pctOf, points } from '../format'
 import s from './LoggingBoard.module.css'
 import { BoardFilters, applies, type Rule } from './BoardFilters'
 
@@ -338,8 +339,8 @@ export function LoggingBoard({ onClose }: Props) {
                                     <>ρ {num(r.nearest_rho ?? r.max_model_rho, 2, true)} <span className={s.nearest}>· {r.nearest}</span></>
                                   )}
                                 </td>
-                                <td className={s.mono}>{num(r.variable_gini ?? null, 3)}</td>
-                                <td className={`${s.mono} ${r.gini_gain !== null && r.gini_gain > 0 ? s.good : ''}`}>{num(r.gini_gain, 4, true)}</td>
+                                <td className={s.mono}>{pctOf(r.variable_gini ?? null)}</td>
+                                <td className={`${s.mono} ${r.gini_gain !== null && r.gini_gain > 0 ? s.good : ''}`}>{points(r.gini_gain)}</td>
                                 <td>
                                   <span className={`${s.outcome} ${failed ? s.outcomeBad : r.status === 'pending' ? '' : s.outcomeGood}`}>{r.status}</span>
                                   {failed && r.reason && <div className={s.reason}>{r.reason.split('\n')[0]}</div>}

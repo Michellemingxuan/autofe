@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
 import { api, rerunDraft, usePolled, type RerunDraft } from '../api'
 import { navigate } from '../App'
-import type { Level, Params, RunSummary, ScreenMetricChoice, WikiCase, Workspace } from '../types'
+import type { Level, Params, RunSummary, ScreenMetricChoice, Workspace } from '../types'
 import { SOURCE_STATE } from './Rail'
+import { modeOf } from '../mode'
 import s from './NewDirection.module.css'
+import { isRate } from '../format'
 
 type Props = {
   workspace: Workspace | null
@@ -36,7 +38,6 @@ const when = (ts: number) => new Date(ts * 1000).toLocaleString([], {
 export function NewDirection({ workspace, runs, initialDirection, busy, onStarted, onQueued }: Props) {
   const [direction, setDirection] = useState(initialDirection ?? '')
   const [themePool] = usePolled(api.themes, [], 5000)
-  const [wikiCases] = usePolled(api.cases, [], 15000)
   const [params, setParams] = useState<Params | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [starting, setStarting] = useState(false)
@@ -50,8 +51,12 @@ export function NewDirection({ workspace, runs, initialDirection, busy, onStarte
     const draft = rerunDraft.take()
     return initialDirection === null ? draft : null
   })
+  // Direct Auto-Discovery: no direction, no cases - each round draws its own theme.
+  const [auto, setAuto] = useState(() =>
+    !!rerun && !rerun.direction.trim() && !rerun.params.cases?.length && !rerun.params.case_area)
   useEffect(() => {
-    if (rerun) { setDirection(rerun.direction); setParams(rerun.params) }
+    // An area's run re-runs on the area's cases as they are now.
+    if (rerun) { setDirection(rerun.direction); setParams({ ...rerun.params, cases: null, case_area: null }) }
   }, [rerun])
 
   // Defaults arrive with the workspace (the config file's agent section);
@@ -75,7 +80,7 @@ export function NewDirection({ workspace, runs, initialDirection, busy, onStarte
   const earlier = !rerun && direction.trim()
     ? runs.find((r) => !r.explore && sameText(r.direction) === sameText(direction)) ?? null
     : null
-  const unanswered = !!earlier && answered !== sameText(direction)
+  const unanswered = !!earlier && !auto && answered !== sameText(direction)
   // Arriving with a direction (a link) that was run before: ask straight away.
   useEffect(() => {
     if (initialDirection && unanswered) { setArrived(true); setAsking(true) }
@@ -83,9 +88,11 @@ export function NewDirection({ workspace, runs, initialDirection, busy, onStarte
 
   if (!workspace || !params) return <div className={s.wrap}>Loading…</div>
   const pool = themePool?.themes ?? []
-  const chosen = params.cases ?? []
-  const fromCases = chosen.length > 0           // drawn from reviewed cases: their patterns direct it
-  const open = !fromCases && !direction.trim()  // no direction: an open exploration
+  const mode = modeOf(workspace)                   // what the use case's mode changes here
+  const open = auto                              // an auto-discovery: themes drawn from the pool
+  const empty = !auto && !direction.trim()     // guided, with nothing to guide it
+  // The made themes show what a direction can be; until they are made, a few written ones.
+  const examples = themePool?.examples?.length ? themePool.examples.slice(0, 4) : EXAMPLES
   const set = <K extends keyof Params>(key: K, value: Params[K]) => setParams({ ...params, [key]: value })
   const toggle = <T,>(list: T[], item: T) =>
     list.includes(item) ? list.filter((x) => x !== item) : [...list, item]
@@ -96,7 +103,9 @@ export function NewDirection({ workspace, runs, initialDirection, busy, onStarte
     setQueued(null)
     setStarting(true)
     try {
-      const reply = await api.start(direction.trim(), params, rerun?.replaces, !!busy)
+      const reply = await api.start(auto ? '' : direction.trim(),
+                                    { ...params, cases: null, case_area: null },
+                                    rerun?.replaces, !!busy)
       if (reply.run_id) onStarted(reply.run_id)
       else {
         setQueued(reply.position ?? null)
@@ -129,33 +138,76 @@ export function NewDirection({ workspace, runs, initialDirection, busy, onStarte
 
       <div className={s.grid}>
         <section className={s.card}>
-          <div className={`eyebrow ${s.cardHead}`}>Direction</div>
-          <p className={s.lead}>
-            Describe how you think the model could be improved. The agent explores the data,
-            writes features at the levels you allow, and screens each one against base.
-          </p>
-          <textarea className={s.text} rows={6} value={direction}
-                    placeholder="e.g. customers who pay back less of what they spend are riskier"
-                    onChange={(e) => setDirection(e.target.value)} />
-          {earlier && (
-            <div className={s.seen}>
-              You explored this direction on {when(earlier.started)} ({earlier.mode === 'l3'
-                ? `${earlier.requests} data request${earlier.requests === 1 ? '' : 's'}`
-                : `${earlier.verified} verified`}).
-              <button className={s.seenLink} onClick={() => navigate('discover', earlier.run_id)}>Open that run ›</button>
+          <div className={s.dirHead}>
+            <div className={s.dirIntro}>
+              <div className={`eyebrow ${s.cardHead}`}>Direction</div>
+              <p className={s.lead}>
+                {mode.screened
+                  ? 'Describe how you think the model could be improved. The agent explores the data, writes features at the levels you allow, and screens each one against base.'
+                  : 'Describe what tells the cases apart. The agent explores the cases and their tables, and writes features at the levels you allow - each verified once it runs on the cases.'}
+              </p>
+            </div>
+            <div className={s.modeSwitch} role="tablist">
+              <button role="tab" aria-selected={!auto} className={!auto ? s.modeOn : ''}
+                      onClick={() => setAuto(false)}>Guided Discovery</button>
+              <button role="tab" aria-selected={auto} className={auto ? s.modeOn : ''}
+                      onClick={() => setAuto(true)}>Direct Auto-Discovery</button>
+            </div>
+          </div>
+          <div className={`${s.guided} ${auto ? s.paused : ''}`}>
+            <div className={s.guidedInputs} aria-disabled={auto}>
+              <div className={`${s.panel} ${s.panelMain}`}>
+                <div className={s.panelHead}>
+                  <span className={s.bolt} aria-hidden="true">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"
+                         strokeLinecap="round" strokeLinejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z" /></svg>
+                  </span>
+                  <span className={s.panelTitle}>Direction</span>
+                </div>
+                <textarea className={s.text} rows={4} value={direction} disabled={auto}
+                          placeholder="e.g. customers who pay back less of what they spend are riskier"
+                          onChange={(e) => setDirection(e.target.value)} />
+                <div className={s.examples}>
+                  <span className={s.examplesLabel}>Try one:</span>
+                  {examples.map((x) => (
+                    <button key={x} className={s.example} disabled={auto} onClick={() => setDirection(x)}>{x}</button>
+                  ))}
+                </div>
+                {earlier && (
+                  <div className={s.seen}>
+                    You explored this direction on {when(earlier.started)} ({earlier.mode === 'l3'
+                      ? `${earlier.requests} data request${earlier.requests === 1 ? '' : 's'}`
+                      : `${earlier.verified} verified`}).
+                    <button className={s.seenLink} onClick={() => navigate('discover', earlier.run_id)}>Open that run ›</button>
+                  </div>
+                )}
+              </div>
+            </div>
+            {auto && (
+              <div className={s.pausedPill}>
+                <span className={s.pausedDot} />Auto-discovery active — inputs paused
+                <button onClick={() => setAuto(false)}>Resume</button>
+              </div>
+            )}
+          </div>
+          {auto && (
+            <div className={s.autoNote}>
+              {mode.screened
+                ? <>Each round draws one of <b>{pool.length}</b> directions: what the reviewed cases
+                    of <b>{workspace.case_domain ?? 'the subdomain'}</b> teach together and the patterns
+                    they show{pool.some((x) => !x.case && !x.page) ? ' - with directions made from the task, as the cases are few' : ''}.</>
+                : <>Each round picks a reviewed case of <b>{workspace.case_domain ?? 'the subdomain'}</b> at
+                    random and takes one of its patterns as the direction - {pool.length} pattern{pool.length === 1 ? '' : 's'} in all.</>}
+              {!pool.length && (mode.screened ? ' None yet - make the themes in Setup.'
+                : ' None yet - add reviewed cases with patterns to the wiki.')}
             </div>
           )}
-          <CasePicker cases={wikiCases ?? []} chosen={chosen}
-                      setChosen={(ids) => set('cases', ids.length ? ids : null)} />
-          <div className={s.examples}>
-            {EXAMPLES.map((x) => (
-              <button key={x} className={s.example} onClick={() => setDirection(x)}>{x}</button>
-            ))}
-          </div>
           <div className={s.context}>
             <span><b>{workspace.base_features}</b> base features</span>
-            <span><b>{workspace.screen_rows.fit.toLocaleString()}</b> rows fit ·
-              <b> {workspace.screen_rows.scored.toLocaleString()}</b> scored</span>
+            {mode.screened
+              ? <span><b>{workspace.screen_rows.fit.toLocaleString()}</b> rows fit ·
+                  <b> {workspace.screen_rows.scored.toLocaleString()}</b> scored</span>
+              : <span><b>{workspace.screen_rows.fit.toLocaleString()}</b> case rows</span>}
             <span title={workspace.id_format}>id <code>{workspace.id_column}</code></span>
           </div>
         </section>
@@ -200,7 +252,8 @@ export function NewDirection({ workspace, runs, initialDirection, busy, onStarte
             ) : <div />}
           </div>
 
-          {!l3Only && (
+          {/* The mode (src/mode.ts): with no model data nothing is screened. */}
+          {!l3Only && mode.screened && (
             <Field label="Screening metrics"
                    hint="A feature is verified when it gains more than the minimum on each metric ticked - for an error, a fall">
               <ScreenMetrics choices={workspace.choices.screen_metrics ?? []}
@@ -216,7 +269,7 @@ export function NewDirection({ workspace, runs, initialDirection, busy, onStarte
                   <input type="checkbox" checked={params.levels.includes(l.level)}
                          onChange={() => set('levels', toggle(params.levels, l.level))} />
                   <span className={s.levelText} title={l.text}>
-                    <span className={s.levelTitle}>{l.title}</span>
+                    <span className={s.levelTitle}>{l.level} · {mode.levels[l.level] ?? l.title}</span>
                   </span>
                 </label>
               ))}
@@ -285,14 +338,14 @@ export function NewDirection({ workspace, runs, initialDirection, busy, onStarte
           {error && <div className={s.error}>{error}</div>}
 
           <div className={s.startRow}>
-            <button className={s.start} disabled={(open && !pool.length) || starting || noFeatureLevel}
-                    title={open && !pool.length ? 'An open exploration needs the theme pool' : undefined}
+            <button className={s.start} disabled={(open && !pool.length) || empty || starting || noFeatureLevel}
+                    title={open && !pool.length ? 'Auto-discovery needs themes to draw'
+                      : empty ? 'Write a direction - or switch to Direct Auto-Discovery' : undefined}
                     onClick={() => start()}>
               {starting ? 'Starting…'
                 : busy ? 'Add to the queue'
                 : rerun ? 'Re-run, replacing the earlier run'
-                : fromCases ? `Start from ${chosen.length} case${chosen.length === 1 ? '' : 's'}`
-                : open ? 'Start an open exploration'
+                : open ? 'Start auto-discovery'
                 : l3Only ? 'Start data-request run' : 'Start direction'}
             </button>
             {rerun && (
@@ -342,79 +395,6 @@ export function NewDirection({ workspace, runs, initialDirection, busy, onStarte
   )
 }
 
-/** Draw the run from reviewed cases, typed in by id - comma separated, as they are
- *  listed when sent on. Each id is matched as it is typed; the matched cases' patterns
- *  become the run's themes, and their area's other cases are held out of it. */
-function CasePicker({ cases, chosen, setChosen }: {
-  cases: WikiCase[]; chosen: string[]; setChosen: (ids: string[]) => void
-}) {
-  const [text, setText] = useState(chosen.join(', '))
-  if (!cases.length) return null
-  const byId = new Map(cases.map((c) => [c.case_id.toLowerCase(), c]))
-  const typed = [...new Set(text.split(/[,;\s]+/).map((x) => x.trim()).filter(Boolean))]
-  const rows = typed.map((id) => {
-    const hit = byId.get(id.toLowerCase())
-    const near = hit ? [] : cases.filter((c) => c.case_id.toLowerCase().includes(id.toLowerCase())).slice(0, 4)
-    return { id, hit, near }
-  })
-  const matched = rows.flatMap((r) => (r.hit ? [r.hit] : []))
-  const areas = [...new Set(matched.map((c) => c.area))]
-  const update = (value: string) => {
-    setText(value)
-    const ids = [...new Set(value.split(/[,;\s]+/).map((x) => byId.get(x.trim().toLowerCase())?.case_id)
-      .filter((x): x is string => !!x))]
-    setChosen(ids)
-  }
-  const take = (typedId: string, caseId: string) =>
-    update(typed.map((x) => (x === typedId ? caseId : x)).join(', '))
-  return (
-    <div className={s.cases}>
-      <div className={s.casesHead}>
-        <span>Or draw it from reviewed cases</span>
-        <span className={s.caseCount}>{cases.length} case{cases.length === 1 ? '' : 's'} with patterns in the wiki</span>
-      </div>
-      <textarea className={s.caseInput} rows={2} value={text} onChange={(e) => update(e.target.value)}
-                placeholder="Case ids, comma separated - e.g. SIM-0001, SIM-0004" />
-      {rows.length > 0 && (
-        <div className={s.caseList}>
-          {rows.map(({ id, hit, near }) => hit ? (
-            <div key={id} className={`${s.case} ${s.caseOn}`}>
-              <span className={s.caseMark}>✓</span>
-              <span className={s.caseText}>
-                <span className={s.caseTitle}><code>{hit.case_id}</code> {hit.title}
-                  <span className={s.caseArea}>{hit.area}</span></span>
-                <span className={s.casePatterns}>{hit.patterns.join(' · ')}</span>
-              </span>
-            </div>
-          ) : (
-            <div key={id} className={`${s.case} ${s.caseMiss}`}>
-              <span className={s.caseMark}>✕</span>
-              <span className={s.caseText}>
-                <span className={s.caseTitle}><code>{id}</code> {near.length ? 'not a case id - did you mean' : 'no reviewed case with this id'}
-                  {near.map((c) => (
-                    <button key={c.case_id} className={s.caseNear} onClick={() => take(id, c.case_id)}
-                            title={`${c.title} · ${c.area}`}>{c.case_id}</button>
-                  ))}</span>
-              </span>
-            </div>
-          ))}
-        </div>
-      )}
-      {areas.length > 1 && (
-        <div className={s.caseWarn}>These cases are in {areas.length} areas ({areas.join(', ')}): a run is
-          drawn from one area's cases - keep the ones of one.</div>
-      )}
-      {matched.length > 0 && areas.length === 1 && (
-        <div className={s.hint}>
-          {matched.length} of {rows.length} matched in <b>{areas[0]}</b>. Each round draws one of
-          their {matched.reduce((n, c) => n + c.patterns.length, 0)} patterns; the area's other cases
-          are held out of the run. Words above, if any, ride along as a note.
-        </div>
-      )}
-    </div>
-  )
-}
-
 const ordinal = (n: number) => `${n}${n % 10 === 1 && n % 100 !== 11 ? 'st'
   : n % 10 === 2 && n % 100 !== 12 ? 'nd' : n % 10 === 3 && n % 100 !== 13 ? 'rd' : 'th'}`
 
@@ -458,8 +438,13 @@ function ScreenMetrics({ choices, value, onChange }: {
       {choices.filter((c) => c.name in value).map((c) => (
         <div key={c.name} className={s.metricGate}>
           <span>{c.label} {c.higher_is_better ? 'gain' : 'fall'} above</span>
-          <input type="number" step={0.001} value={value[c.name]}
-                 onChange={(e) => onChange({ ...value, [c.name]: Number(e.target.value) || 0 })} />
+          {/* A rate's gate in percentage points, as its gains read; kept as a fraction. */}
+          {isRate(c.name)
+            ? <><input type="number" step={0.1} value={+(value[c.name] * 100).toFixed(4)}
+                       onChange={(e) => onChange({ ...value, [c.name]: (Number(e.target.value) || 0) / 100 })} />
+                <span className={s.unit}>points</span></>
+            : <input type="number" step={0.001} value={value[c.name]}
+                     onChange={(e) => onChange({ ...value, [c.name]: Number(e.target.value) || 0 })} />}
         </div>
       ))}
     </div>

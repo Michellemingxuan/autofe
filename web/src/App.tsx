@@ -5,10 +5,9 @@ import { SetupPage } from './components/SetupPage'
 import { NewDirection } from './components/NewDirection'
 import { RunPage } from './components/RunPage'
 import { EvaluatePage } from './components/EvaluatePage'
-import { ResultsPage } from './components/ResultsPage'
 import { RequestsPage } from './components/RequestsPage'
-import { InferencePage } from './components/InferencePage'
-import { PreliminaryPage } from './components/PreliminaryPage'
+import { ANALYSIS_PAGES, analysesOf } from './analyses'
+import { casesOnly } from './mode'
 import { LoggingBoard } from './components/LoggingBoard'
 import { Intro } from './components/Intro'
 import type { Workspace } from './types'
@@ -22,7 +21,8 @@ import s from './App.module.css'
 //    against non-cases, before any evaluation; Results lists every variant ever
 //    evaluated, with its details; Inference scores the target cases with base and
 //    with base + new features.
-export type Page = 'setup' | 'discover' | 'evaluate' | 'requests' | 'results' | 'inference' | 'preliminary'
+export type Page = 'setup' | 'discover' | 'evaluate' | 'requests' | 'results' | 'inference' | 'comparison'
+  | 'segments'
 export type Route = { page: Page; id: string | null; direction: string | null }
 
 // The route lives in the hash - #/discover/<run>, #/results/<evaluation>[.<variant>] - so a
@@ -34,9 +34,12 @@ function readRoute(): Route {
   const path = queryIndex < 0 ? hash : hash.slice(0, queryIndex)
   const query = new URLSearchParams(queryIndex < 0 ? '' : hash.slice(queryIndex + 1))
   const [, page, id] = path.split('/')
-  const known: Page[] = ['setup', 'discover', 'evaluate', 'requests', 'results', 'inference', 'preliminary']
+  const known: Page[] = ['setup', 'discover', 'evaluate', 'requests', 'results', 'inference', 'comparison',
+                         'segments']
+  // Preliminary results became Comparison: an older link still lands on it.
+  const named = page === 'preliminary' ? 'comparison' : page
   return {
-    page: known.includes(page as Page) ? (page as Page) : 'setup',
+    page: known.includes(named as Page) ? (named as Page) : 'setup',
     id: id || null,
     direction: page === 'discover' && !id ? query.get('direction') : null,
   }
@@ -115,12 +118,12 @@ export function App() {
                    onRerun={() => navigate('discover')} />
         )}
         {route.page === 'evaluate' && (
-          <EvaluatePage onStarted={(id) => { refreshEvals(); navigate('results', id) }} />
+          <EvaluatePage noModel={casesOnly(workspace)}
+                        onStarted={(id) => { refreshEvals(); navigate('results', id) }} />
         )}
         {route.page === 'requests' && <RequestsPage />}
-        {route.page === 'results' && <ResultsPage selected={route.id} />}
-        {route.page === 'inference' && <InferencePage selected={route.id} />}
-        {route.page === 'preliminary' && <PreliminaryPage />}
+        {/* The analyses under Evaluate (src/analyses.tsx), those this use case runs. */}
+        {analysesOf(workspace).some((a) => a.page === route.page) && ANALYSIS_PAGES[route.page]?.(route.id)}
       </main>
       {board && <LoggingBoard onClose={() => setBoard(false)} />}
     </div>

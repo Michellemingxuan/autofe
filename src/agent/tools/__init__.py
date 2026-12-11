@@ -234,6 +234,14 @@ def for_agent(session: Session, toolset: str | None = None) -> list[Any]:
             differs: when an earlier feature means much the same - what this one measures
                 that it does not (another window, ratio, source or population).
         """
+        # The first script of a run waits for a look at the frames: most early failures
+        # are a frame's columns guessed (a source that already carries as_of, an
+        # aggregate's names) - a probe costs nothing, a failed script an attempt.
+        if not getattr(session, "probed", True) and not session.ledger:
+            return _dump({"ok": False, "error": (
+                "look before the first attempt: run_probe to print the columns, dtypes and a "
+                "few rows of the frames this feature reads (base, and each sources[...] - a "
+                "linked source already carries as_of), then screen it. Nothing was spent.")})
         return _dump(screen_feature(session, name, description, level, code, differs, idea))
 
     @function_tool(name_override="screen_request")
@@ -325,8 +333,8 @@ def for_agent(session: Session, toolset: str | None = None) -> list[Any]:
         engine's reach - mechanism and contrastive in-domain (the home subdomain, its
         cases, the lessons of earlier runs), analogy cross-domain (other domains and
         their cases' summaries) - expanded with related words and searched; returns the
-        route and the best knowledge points and passages. Cite the points an idea draws
-        on in its sources.
+        route and the best knowledge points and passages - to inspire ideas, not to limit
+        them. Cite the points an idea draws on in its sources.
 
         Args:
             engine: mechanism, contrastive, analogy, morphological or others.
@@ -350,7 +358,7 @@ def for_agent(session: Session, toolset: str | None = None) -> list[Any]:
 
         Args:
             query: words, e.g. "bust out spend before default".
-            domain: a domain or a subdomain, e.g. fraud or customer_management/cdss_us_sbs.
+            domain: a domain or a subdomain, e.g. fraud or credit_risk/cdss_us_sbs.
                 Empty = all you may read.
             kind: domain, subdomain, page, case, cases_summary, cognitive or experiment.
                 Empty = all.
@@ -366,7 +374,7 @@ def for_agent(session: Session, toolset: str | None = None) -> list[Any]:
 
         Args:
             page: its id, as the index or a search gives it, e.g.
-                domains/customer_management/cdss_us_sbs/bust_out; a domain's or
+                domains/credit_risk/cdss_us_sbs/bust_out; a domain's or
                 subdomain's name reads its index.
         """
         from agent.wiki import read

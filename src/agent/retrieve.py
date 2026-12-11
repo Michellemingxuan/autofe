@@ -214,8 +214,9 @@ def retrieve(query: str, engine: str, access: Access, cfg: Any = None, root: Pat
                       "text": u.text[:400], "helpful": u.helpful, "harmful": u.harmful,
                       "score": round(s, 3)} for s, u in hits[:limit]],
             **({"note": note} if note else {}),
-            "next": "cite the points you draw on in the idea's sources (kp-...); wiki_read a "
-                    "page for the whole of it"}
+            "next": "take these as sparks, not the list of what to build: extend, combine or "
+                    "turn them, and keep ideas the wiki does not hold. Cite the points you draw "
+                    "on in the idea's sources (kp-...); wiki_read a page for the whole of it"}
 
 
 # ------------------------------------------------------------ the ideas from it

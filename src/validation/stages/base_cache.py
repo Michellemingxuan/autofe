@@ -15,7 +15,8 @@ the same base loads it instead:
 * the tuning settings, when tuning is on - and the winning parameters are kept
   with the model, so a shared tuning that would have tuned base hands every
   other variant the same parameters it did before;
-* the seed and the xgboost version.
+* the seed and the xgboost version - and, for xgboost, where a fit starts (the
+  training mean, validation.model.fit_booster).
 
 Any change to one of them is a new fingerprint, so a stale base is never used.
 Its SHAP ranking is kept beside it, keyed by the SHAP settings.
@@ -59,6 +60,8 @@ def fingerprint(features: list, matrices: Dict[str, np.ndarray], targets: Dict[s
     }
     if fam.name == "xgboost":                 # the key kept bases were saved under
         settings["xgboost"] = fam.version().split()[-1]
+        if "base_score" not in params:        # it starts from the training mean (fit_booster),
+            settings["start"] = "train_mean"  # not 0.5: a base kept before that is not reused
     else:
         settings["family"] = fam.version()
         settings["treatment"] = cfg.data.treatment
@@ -108,7 +111,8 @@ def save(cache_dir: str, key: str, result: Any, trained_with: Dict[str, Any]) ->
     entry = _entry(cache_dir, key)
     entry.mkdir(parents=True, exist_ok=True)
     if result.model_path and Path(result.model_path).exists():
-        shutil.copyfile(result.model_path, entry / f"base{Path(result.model_path).suffix}")
+        # every suffix: a model kept in the bucket is a pointer, base.pmml.gcs
+        shutil.copyfile(result.model_path, entry / f"base{''.join(Path(result.model_path).suffixes)}")
     with open(entry / "result.pkl", "wb") as fh:
         pickle.dump((result, trained_with), fh)
     result.cache_entry = str(entry)

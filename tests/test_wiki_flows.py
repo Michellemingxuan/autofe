@@ -19,7 +19,7 @@ from types import SimpleNamespace
 
 import pytest
 
-HOME = "customer_management/cards"
+HOME = "credit_risk/cards"
 MODEL = "cards_model"
 
 
@@ -55,14 +55,14 @@ def wiki(tmp_path):
 RAW = """---
 source: collections team, case reviews Q3
 ---
-## KB [customer_management/cards]
+## KB [credit_risk/cards]
 - Cash advances taken week after week, each larger than the last.
 - A sudden fall in the revolving payment rate - a cliff, not a slope.
 
 ## KB [fraud]
 - Contact details changed days before the first large spend.
 
-## Case C-9 [customer_management/cards]
+## Case C-9 [credit_risk/cards]
 A customer slid to minimum payments, then drew cash advances weekly.
 """
 
@@ -82,8 +82,8 @@ def test_a_tagged_raw_file_becomes_points_and_a_case_in_one_commit(wiki):
         # The keeper is told each item and its tags.
         seen["prompt"] = prompt
         assert "source: collections team" in prompt and "4 item(s)" not in prompt
-        assert "Item 1: KB - tagged customer_management/cards" in prompt
-        assert "Item 3: case C-9 - tagged customer_management/cards" in prompt
+        assert "Item 1: KB - tagged credit_risk/cards" in prompt
+        assert "Item 3: case C-9 - tagged credit_risk/cards" in prompt
         # A case with no page yet: the page to create.
         assert f"item 3, case C-9: no page yet - create `domains/{HOME}/cases/C-9`" in prompt
         # A new point gets the next id; one the wiki has already is refused, with its id.
@@ -123,7 +123,7 @@ def test_a_tagged_raw_file_becomes_points_and_a_case_in_one_commit(wiki):
     # One commit for the raw file, its source in the trailer - as the viewer lists it.
     # The same case again: its page is updated, never made twice, and never skipped.
     (wiki / "raw" / "q4_reviews.md").write_text(
-        "## Case C-9 [customer_management/cards]\nIn Q4 the cash advances stopped; the account rolled.\n")
+        "## Case C-9 [credit_risk/cards]\nIn Q4 the cash advances stopped; the account rolled.\n")
     again = {}
 
     def keep_again(k, prompt):
@@ -171,7 +171,7 @@ def test_a_tagged_raw_file_becomes_points_and_a_case_in_one_commit(wiki):
     assert all(e.get("exact") for e in edges if not e.get("regen")) and "predates" not in page
     assert {path[e["d"]] for e in edges if e["s"] == 0 and not e.get("regen")} == {f"{HOME}/signals.md"}
     assert {(s_, l_) for s_, p_, l_ in labels if p_ == "fraud/contact_changes.md"} == {(1, "+ create_page")}
-    assert "point_added `domains/customer_management/cards/signals` - kp-0007 (item 1)" in (wiki / "log.md").read_text()
+    assert "point_added `domains/credit_risk/cards/signals` - kp-0007 (item 1)" in (wiki / "log.md").read_text()
     assert any(l_ == "+ add_point" or l_ == "✎ update_point" for _, _, l_ in labels)
     assert re.search(r"<div class='chg'><table class='diff'>.*?<tr class='a'><td class='n'></td><td class='n'>\d+</td>"
                      r"<td class='c'>\+- \[kp-0007\]", page) and "Full diff" not in page
@@ -361,7 +361,7 @@ def test_each_engine_has_its_reach_and_the_routing_narrows_and_expands_it(wiki):
     all_pages = pages(wiki)
     areas = {e: [a["area"] for a in reach(e, _access(), all_pages)] for e in
              ("mechanism", "contrastive", "analogy", "morphological", "others")}
-    assert areas["mechanism"] == [HOME, "customer_management", f"experiments/{MODEL}"]   # in-domain
+    assert areas["mechanism"] == [HOME, "credit_risk", f"experiments/{MODEL}"]   # in-domain
     assert areas["contrastive"] == [HOME, f"experiments/{MODEL}"]
     assert set(areas["analogy"]) == {"fraud", "fraud/takeover", "marketing", "underwriting"}  # cross
     assert HOME not in areas["analogy"]

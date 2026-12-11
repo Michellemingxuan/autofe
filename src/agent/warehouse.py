@@ -211,12 +211,13 @@ def _ask(cfg: Any, prompt: str) -> Draft:
     from agents import Agent
 
     from agent.agent import FirstAnswer
-    from agent.llm import build_model, run_sync
+    from agent.llm import build_model, model_settings, run_sync
     from agent.llm_trace import TraceHooks, store_for
 
     agent = Agent(name="sql_translator", instructions="You translate Python features into "
                   "BigQuery SQL, exactly.", model=build_model(
                       cfg.agent.llm, log_dir=Path(cfg.agent.run_dir) / "llm_logs"),
+                  model_settings=model_settings(cfg.agent.llm),
                   output_type=FirstAnswer(Draft))
     hooks = TraceHooks(store_for(cfg), f"sql_{time.strftime('%Y%m%d_%H%M%S')}", "sql_translator",
                        kind="sql_translator")

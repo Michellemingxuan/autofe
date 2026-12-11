@@ -34,6 +34,7 @@ import pandas as pd
 
 from validation.metrics import calc_adj_gini, capture_rate
 from agent.checks import REBUILT
+from agent.modes import NO_MODEL, Mode, mode_of
 from discovery.screen import Screener
 from validation.config import Config
 from validation.data import clean_missing
@@ -143,9 +144,17 @@ class Workspace:
     # ------------------------------------------------------------------ build
     @classmethod
     def from_config(cls, cfg: Config) -> "Workspace":
-        d, data = cfg.discovery, cfg.data
-        if not data.id_cols:
+        """The rows features run on, by the use case's mode (agent.modes): a screen
+        sample of the model data, or the target cases' rows."""
+        if not cfg.data.id_cols:
             raise ValueError("the agent needs data.id_cols: features are joined back by id")
+        return cls._from_cases(cfg) if mode_of(cfg) is NO_MODEL else cls._from_model_data(cfg)
+
+    @classmethod
+    def _from_model_data(cls, cfg: Config) -> "Workspace":
+        """Model mode: the screen sample of the model data (discovery.screen_paths), its
+        base features, its target."""
+        d, data = cfg.discovery, cfg.data
         if sorted(d.screen_paths) != ["train", "valid"]:
             raise ValueError("the agent screens on discovery.screen_paths {train, valid}")
         id_col = data.id_cols[0]
@@ -179,6 +188,45 @@ class Workspace:
                    n_screen_train=len(parts[0]), descriptions=descriptions,
                    task_context=context, shots=shots)
 
+    @classmethod
+    def _from_cases(cls, cfg: Config) -> "Workspace":
+        """No-model mode (``data.no_model``, agent.modes): every row is a target
+        case's, from its file - the rows the agent explores and builds features on.
+        Their numeric columns are the base columns; the target, when the file has it,
+        tells the positive cases (1) from the negative (0)."""
+        from agent.infer import read_cases
+
+        d, data = cfg.discovery, cfg.data
+        descriptions = dict(d.column_descriptions)
+        if d.column_descriptions_path and Path(d.column_descriptions_path).exists():
+            descriptions.update(json.loads(Path(d.column_descriptions_path).read_text()))
+        context = d.task_context
+        if d.task_context_path and Path(d.task_context_path).exists():
+            context = "\n\n".join(filter(None, [context, Path(d.task_context_path).read_text()]))
+        ws = cls(cfg=cfg, base_features=[], screen=pd.DataFrame(), n_screen_train=0,
+                 descriptions=descriptions, task_context=context, shots=None)
+        rows = read_cases(ws)
+        id_col = data.id_cols[0]
+        if data.target not in rows.columns:
+            rows[data.target] = 1                       # no groups: every one a case
+        tc = d.additional_data.target_cases
+        # Not the case's id parts - its customer, its date - which place a row, not describe it.
+        parts = set(re.findall(r"\{(\w+)(?::[^}]*)?\}", tc.id_template or ""))
+        skip = {id_col, data.target, *data.id_cols, *cfg.features.exclude, *parts,
+                tc.case_column, tc.time_column, *[c for c in rows.columns if c.startswith("_")]}
+        base = [c for c in cfg.features.base if c in rows.columns] or [
+            c for c in rows.select_dtypes("number").columns if c not in skip]
+        ws.base_features = base
+        ws.screen = clean_missing(rows[[id_col, data.target, *base]].drop_duplicates(id_col)
+                                  .reset_index(drop=True), base, data.missing_values)
+        ws.n_screen_train = len(ws.screen)
+        return ws
+
+    @property
+    def mode(self) -> Mode:
+        """The mode the use case runs in (agent.modes): with the model data, or the cases only."""
+        return mode_of(self.cfg)
+
     @property
     def id_col(self) -> str:
         return self.cfg.data.id_cols[0]
@@ -189,7 +237,10 @@ class Workspace:
 
     @property
     def extra_dir(self) -> Path | None:
-        d = self.cfg.discovery.additional_data.dir
+        """Where the sources are: the additional data folder - or, with no model data
+        (no-model mode), the target cases' own folder, each table beside its sample JSON."""
+        d = (self.cfg.discovery.additional_data.target_cases.dir if self.mode is NO_MODEL
+             else self.cfg.discovery.additional_data.dir)
         return Path(d) if d else None
 
     @property
@@ -245,6 +296,10 @@ class Workspace:
             columns, samples = _read_sample_json(schema)
             found[name] = Source(name, schema, data if data and data.exists() else None,
                                  columns, samples)
+        if self.mode is NO_MODEL:
+            # The cases' rows are the cases, not one of their tables.
+            rows = Path(self.cfg.discovery.additional_data.target_cases.rows or "").stem
+            found.pop(rows, None)
         return found
 
     # ------------------------------------------------------------ registry
@@ -584,13 +639,18 @@ class Workspace:
 
             fam = family_for(self.cfg)
             params = model_params(self.cfg)
+            # The evaluation's trees too, where it trains a fixed number (ugboost: no
+            # early stopping) - a screen gain then comes from the very model the
+            # evaluation fits. A family that stops early on valid (xgboost) has no
+            # count to copy: its screen fits discovery.screen_boost_rounds.
+            rounds = d.screen_boost_rounds if fam.early_stopping else self.cfg.model.num_boost_round
             beside = [self.cfg.data.treatment] if self.cfg.data.treatment else []
             cols = [self.target, *self.base_features, *beside]
             self._screener = Screener(
                 self.screen.iloc[: self.n_screen_train][cols],
                 self.screen.iloc[self.n_screen_train:][cols],
                 self.target, self.base_features, params,
-                score=calc_adj_gini, num_boost_round=d.screen_boost_rounds,
+                score=calc_adj_gini, num_boost_round=rounds,
                 also_score={"capture": lambda df, y, p: capture_rate(df, y, p, pct),
                             # every registered metric of the task: a run gates on its choice
                             **{n: plugins.METRICS[n].fn for n in plugins.metrics_for(self.cfg.model.task, self.cfg.model.family)

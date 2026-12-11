@@ -18,7 +18,9 @@ Kept as is, because each was a measured fix:
   running at 40s (``agent.llm.stall_retry_s``) is wedged, and a fresh request
   has a fresh chance. Healthy calls take 2-13s; a stall that is ridden out
   resolves at 126-131s, so the second attempt gets the whole budget
-  (``agent.llm.timeout_s``, 180s). ``stall_retry_s: 0`` turns it off.
+  (``agent.llm.timeout_s``, 180s). ``stall_retry_s: 0`` turns it off. Healthy
+  calls of a reasoning model (gpt-5) take a minute or more: it gets 150s and
+  360s instead, unless the config sets them (``agent.llm.timeouts``).
 * ``ainvoke``, not a thread: it is genuinely cancellable, so a timeout aborts the
   request instead of leaving a worker running. Nothing on the loop may block -
   a blocking call makes requests slow and unkillable at once.
@@ -138,7 +140,8 @@ class _SafeChainChatCompletions:
         tool_choice = kw.pop("tool_choice", None)
         # An allow-list: forwarding arbitrary SDK extras risks a 400.
         passthrough = {k: kw.pop(k, None) for k in
-                       ("max_tokens", "parallel_tool_calls", "temperature", "top_p", "seed", "stop")}
+                       ("max_tokens", "parallel_tool_calls", "temperature", "top_p", "seed", "stop",
+                        "reasoning_effort", "verbosity")}
         firewall = self._parent._firewall
         messages = [_redact_message(m) for m in messages]
         attempt = 0
@@ -151,6 +154,14 @@ class _SafeChainChatCompletions:
             except FirewallRejection as e:
                 firewall.logger.log("firewall_rejection", {"code": e.code, "message": e.message,
                                                            "attempt": attempt})
+                # A deployment that refuses a reasoning setting: go on without it, once.
+                refused = [k for k in ("reasoning_effort", "verbosity")
+                           if passthrough.get(k) is not None and k in e.message]
+                if e.code == "400" and refused:
+                    for k in refused:
+                        passthrough[k] = None
+                    firewall.logger.log("setting_dropped", {"settings": refused})
+                    continue
                 if attempt >= firewall.max_retries:
                     raise
                 attempt += 1

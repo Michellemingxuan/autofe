@@ -211,8 +211,9 @@ export function TypedField({ field, value, onChange, dirty, task, family }: {
   const offered = (field.options ?? []).filter((o) => (!task || !info[o]?.tasks || info[o].tasks!.includes(task))
     && (!info[o]?.families || info[o].families!.includes(family ?? '')))
   const labelOf = (o: string) => info[o]?.label ?? o
-  const tipOf = (o: string) => info[o] ? [info[o].help, info[o].higher_is_better ? 'higher is better' : 'lower is better',
-    info[o].source !== 'built-in' ? `from ${info[o].source}` : ''].filter(Boolean).join(' · ') : undefined
+  const tipOf = (o: string) => info[o] ? [info[o].help,
+    info[o].higher_is_better == null ? '' : info[o].higher_is_better ? 'higher is better' : 'lower is better',
+    info[o].source && info[o].source !== 'built-in' ? `from ${info[o].source}` : ''].filter(Boolean).join(' · ') : undefined
   let control: React.ReactNode
   if (field.kind === 'bool') {
     const on = normalise(field, value) as boolean

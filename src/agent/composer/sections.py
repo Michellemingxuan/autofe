@@ -27,7 +27,7 @@ from agent.engines import MIN_ENGINES, engines
 from agent.model_history import history_of
 from agent.tools.ideas import LENSES, MIN_FOCUS, MIN_LENSES, ideas_in_round
 
-__all__ = ["round_ideas", "targets_left", "skills", "shot_list", "gates", "complexity", "scopes", "scope_notes", "quota", "memory", "ideas", "current_data",
+__all__ = ["round_ideas", "targets_left", "skills", "shot_list", "database", "gates", "complexity", "scopes", "scope_notes", "quota", "memory", "ideas", "current_data",
            "columns"]
 
 # Base features listed in the brief, at most - catalog(query) finds the rest.
@@ -87,7 +87,9 @@ def skills(session: Session, stage: str | None = None) -> str:
         body = "\n\n".join(t for t in kept if t)
         if body:
             out.append(f"## Skill: {name}\n{body}")
-    return "\n\n".join(out)
+    # The examples' `<id>` is the use case's id column: written out, it is not copied
+    # into a script as a column name.
+    return "\n\n".join(out).replace("<id>", session.ws.id_col)
 
 
 def ideas_pointer(session: Session) -> str:
@@ -155,9 +157,32 @@ def targets_left(session: Session) -> str:
     return f"{session.wanted()} {noun}"
 
 
+def database(session: Session) -> str:
+    """What the rows are, by the mode (agent.modes): the model's (a screen sample of
+    its data), or the target cases themselves."""
+    ws = session.ws
+    head = f"* Id column: `{ws.id_col}`. Id format: {ws.cfg.data.id_format or '(not specified)'}."
+    if not ws.mode.screened:
+        cases = ws.screen[ws.id_col].nunique()
+        return (f"## The cases\n{head}\n"
+                f"* No model dataset: every row is a target case's - {cases:,} rows in `base`, with "
+                f"their {len(ws.base_features)} columns listed with the sources below; each source is "
+                "the cases' own history of it.\n"
+                f"* No screen and no model: a feature is verified once {ws.mode.verifies}. Build what "
+                "describes the cases - what their case pages say matters - and what would tell one "
+                "case from another.")
+    return (f"## The model database\n{head}\n"
+            f"* Target: `{ws.target}` - you never see it in `base`; only the screen uses it.\n"
+            f"* {len(ws.base_features)} base features, listed with the sources below. You see "
+            f"{len(ws.screen):,} screen rows\n  only; validation and test data are never available to you.\n"
+            f"* Shots - labelled examples, read with shots: {shot_list(ws)}.")
+
+
 def gates(session: Session) -> str:
     from agent.session import metric_label
 
+    if not session.ws.mode.screened:                  # the mode verifies by running
+        return f"none - no model to screen against: a feature is verified once {session.ws.mode.verifies}"
     p = session.params
     return "; ".join(f"{metric_label(session.ws, name)} gain above {least:+.4f}"
                      for name, least in p.screen_metrics.items())
@@ -329,13 +354,14 @@ def _wiki(session: Session) -> str:
               "says what those cases teach.")
     return f"""
 The wiki - what is known beyond the data: four domains (underwriting,
-customer_management, fraud, marketing), each with subdomains - one use case each,
+credit_risk, fraud, marketing), each with subdomains - one use case each,
 with its pages and reviewed cases. This model's home is `{access.home or 'not set'}`.{closed}
 `wiki_retrieve(engine, query)` finds what an engine can use - mechanism in-domain,
 analogy cross-domain - as knowledge points (`kp-0042`, with how often features
 from them held up or failed); `wiki_search` finds pages by their words, `wiki_read`
-gives one in full. Retrieve before you write a round, and list the points an idea
-draws on in its `sources`.
+gives one in full. What it returns is to spark ideas, not to bound them: take a
+point further, turn it, or set it against the data - and still write ideas the wiki
+says nothing about. List the points an idea does draw on in its `sources`.
 This model's `experiments/` pages say what its earlier runs taught - what held up
 in evaluation, what did not, and what to try next: read them before repeating a
 direction.
@@ -451,6 +477,8 @@ def _source_lines(session: Session, name: str, src: Any) -> list[str]:
                      f"join key {info.get('key') or '(none recorded)'}, time column "
                      f"`{info.get('time_column')}`"
                      + (f"; also has {dropped[:20]}" if dropped else ""))
+    if info and (depth := linked_history(session, session.linked.get(name), info.get("time_column"))):
+        lines.append(f"      * {depth}")
     missing = [c for c in src.columns if actual and c not in actual and c.lower() not in
                {a.lower() for a in actual}]
     if src.usable and missing:
@@ -475,6 +503,80 @@ def _linked_columns(session: Session, source: str) -> set[str] | None:
         return None
 
 
+def history_depth(ws: Any) -> str:
+    """How many as-of rows a customer has on the screen, read from the ids - so a
+    window over a customer's earlier base rows (a shift, a rolling 6, a streak of 4)
+    is not written for a history base does not hold: it would be missing on every
+    row. Said only when the ids read as `<customer>_<YYYYMMDD>[_...]`."""
+    import pandas as pd
+
+    ids = ws.screen[ws.id_col].astype(str)
+    parts = ids.str.split("_", expand=True)
+    if parts.shape[1] < 2:
+        return ""
+    for k in range(1, parts.shape[1]):
+        dates = pd.to_datetime(parts[k], format="%Y%m%d", errors="coerce")
+        if dates.notna().mean() >= 0.95:
+            break
+    else:
+        return ""
+    per = parts.iloc[:, :k].agg("_".join, axis=1).value_counts()
+    most, median = int(per.max()), int(per.median())
+    text = (f"On the screen a customer has {int(per.min())} to {most} as-of rows in base "
+            f"(median {median}).")
+    if most < 6:
+        text += (f" A window over a customer's earlier base rows reaches back {most - 1} "
+                 "as-of at most - a shift, rolling window or streak longer than that is "
+                 "missing on every row. For a history, read a source or an aggregate: its "
+                 "rows before each as-of date are the history.")
+    return text
+
+
+def linked_history(session: Session, path: str | None, time_column: str | None) -> str:
+    """How much history a linked source or aggregate holds per screen id, read from
+    its rows: the share of ids with any row, rows per id, and how far back before
+    the as-of date they reach - so a window is not written longer than the data.
+    Kept on the session by path (a path is rewritten only by a new linkage)."""
+    if not path:
+        return ""
+    cache = session.__dict__.setdefault("_history", {})
+    if path in cache:
+        return cache[path]
+    import pandas as pd
+
+    from agent._child import Parts, _schema, is_parts
+
+    ws = session.ws
+    text = ""
+    try:
+        have = _schema(path)
+        cols = [c for c in (ws.id_col, "as_of", time_column) if c and c in have]
+        if ws.id_col in cols:
+            if is_parts(path):
+                parts = Parts.open(path)
+                rows = pd.concat([parts.read(k, cols) for k in range(parts.n_chunks)],
+                                 ignore_index=True)
+            else:
+                rows = pd.read_parquet(path, columns=cols)
+            per = rows[ws.id_col].value_counts()
+            if len(per):
+                text = (f"history per screen id: {len(per) / max(len(ws.screen), 1):.0%} of ids "
+                        f"have rows; those have {int(per.min())} to {int(per.max())} rows "
+                        f"(median {int(per.median())})")
+                if time_column in cols and "as_of" in cols:
+                    back = (pd.to_datetime(rows["as_of"], errors="coerce")
+                            - pd.to_datetime(rows[time_column], errors="coerce")).dt.days
+                    deepest = back.groupby(rows[ws.id_col]).max().dropna()
+                    if len(deepest):
+                        text += (f", reaching back a median {int(deepest.median())} days "
+                                 f"before the as-of date (up to {int(deepest.max())}) - a "
+                                 "longer window holds no more than that")
+    except Exception:  # noqa: BLE001 - then the brief goes without it
+        text = ""
+    cache[path] = text
+    return text
+
+
 def columns(session: Session) -> str:
     """The columns a feature script can read, by name, with what each holds - so the
     code names real columns: the base features (``base``), then each of the run's
@@ -486,8 +588,12 @@ def columns(session: Session) -> str:
              "values are from the screen rows (base) or the source's sample.",
              "", f"`base` - one row per id: `{ws.id_col}` and {len(ws.base_features)} base features. "
              "It has NO `as_of` column: every `sources[...]` row carries the as-of date of "
-             "its id, or parse it from the id (see the id format).",
+             "its id - take it from there. Parse it from the id (see the id format) only for "
+             "a feature of base alone; never add it to base and then merge base with a source "
+             "on fewer keys than `as_of` (both sides would carry it: `as_of_x`, `as_of_y`).",
              "Base features:"]
+    if depth := history_depth(ws):
+        lines.insert(-1, depth)
     for c in base:
         desc = ws.descriptions.get(c, "") or "(no description)"
         lines.append(f"  * `{c}` - {desc}  e.g. {_examples(ws.screen[c].head(200))}")
@@ -513,6 +619,9 @@ def columns(session: Session) -> str:
                      f"{a['period']}ly `{a['source']}`, about {a['rows_per_id']} rows per id")
             lines.append(f"  * `{name}` - {grain}: {a['description']}")
             lines.append("      * columns: " + ", ".join(f"`{c}`" for c in a["columns"]))
+            if a["period"] != "transaction" and (depth := linked_history(
+                    session, a.get("path"), a.get("time_column"))):
+                lines.append(f"      * {depth}")
     return "\n".join(lines) + "\n"
 
 
@@ -529,6 +638,13 @@ def data_size(session: Session) -> str:
     """How big the data really is: the screen is a sample, and the same code runs
     on the full splits at evaluation - the agent writes for that."""
     ws = session.ws
+    if not ws.mode.screened:                          # the cases are all the data
+        lines = ["## Data size",
+                 f"* Case rows: {len(ws.screen):,} - your code runs on all of them, here and later."]
+        for name, src in ws.sources().items():
+            if src.usable:
+                lines.append(f"* `{name}` (the cases' history): {_count(ws.rows_of(src.data_path))} rows.")
+        return "\n".join(lines) + "\n"
     size = ws.data_size()
     n_screen, full = len(ws.screen), size["full_rows"]
     lines = ["## Data size - write for the full data",

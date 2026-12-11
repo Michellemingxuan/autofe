@@ -6,6 +6,7 @@ import { Timeline } from './Timeline'
 import { ConfirmButton } from './ConfirmButton'
 import { LlmCalls } from './LlmCalls'
 import s from './RunPage.module.css'
+import { isRate, points } from '../format'
 
 const STATUS_LABEL: Record<string, string> = {
   idle: 'loading', running: 'in progress', waiting: 'waiting for you', done: 'finished', error: 'error',
@@ -75,11 +76,13 @@ export function RunPage({ runId, onChange, onDeleted, onRerun }: {
                 {view.quota && Object.keys(view.quota).length > 1
                   ? Object.entries(view.quota).map(([lv, n]) => `${lv} ×${n}`).join(' · ')
                   : p.levels.join(' · ')}</span>
-              {!l3 && p.screen_metrics && Object.entries(p.screen_metrics).map(([m, least]) => (
-                <span key={m}>{m === 'adj_gini' ? 'Gini' : m} Δ &gt; {least}</span>
+              {p.case_area && <span title={`Drawn from every reviewed case of ${p.case_area}`}>cases of {p.case_area}</span>}
+              {p.mode === 'no_model' && <span title="No model data: a feature is verified once its script runs on the cases">no screening</span>}
+              {!l3 && p.mode !== 'no_model' && p.screen_metrics && Object.entries(p.screen_metrics).map(([m, least]) => (
+                <span key={m}>{m === 'adj_gini' ? 'Gini' : m} Δ &gt; {isRate(m) ? `${points(least)} pts` : least}</span>
               ))}
-              {!l3 && !p.screen_metrics && <span>Gini Δ &gt; {p.min_gini_gain}</span>}
-              {!l3 && !p.screen_metrics && p.min_capture_gain != null && <span>capture Δ &gt; {p.min_capture_gain}</span>}
+              {!l3 && p.mode !== 'no_model' && !p.screen_metrics && <span>Gini Δ &gt; {p.min_gini_gain}</span>}
+              {!l3 && p.mode !== 'no_model' && !p.screen_metrics && p.min_capture_gain != null && <span>capture Δ &gt; {p.min_capture_gain}</span>}
               {!l3 && p.max_complexity && p.max_complexity !== 'complex' && (
                 <span>complexity ≤ {p.max_complexity}</span>
               )}

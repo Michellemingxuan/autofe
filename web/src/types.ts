@@ -30,8 +30,8 @@ export type SetupField = {
   upload?: 'context' | 'source_schema' | 'scope_file' | 'scope_note' | 'shot_spec' | 'shot_table'
   options?: string[]
   // A metric choice: what the page shows of it, and the tasks it is for (null: every task)
-  option_info?: Record<string, { label: string; help: string; tasks: string[] | null; families?: string[] | null
-                                 higher_is_better: boolean; source: string }>
+  option_info?: Record<string, { label: string; help: string; tasks?: string[] | null; families?: string[] | null
+                                 higher_is_better?: boolean; source?: string }>
   fixed?: string[]               // always on, shown beside the choices
   int?: boolean
   section?: string
@@ -44,7 +44,7 @@ export type SetupField = {
 }
 
 export type SetupBlock = {
-  key: 'task' | 'model_folder' | 'model' | 'shots' | 'context' | 'folder' | 'additional' | 'scope' | 'evaluation' | 'preliminary'
+  key: 'task' | 'model_folder' | 'model' | 'shots' | 'context' | 'folder' | 'additional' | 'scope' | 'evaluation'
     | 'warehouse' | 'cases_folder' | 'target_cases'
   title: string
   help: string
@@ -93,8 +93,10 @@ export type Params = {
   sources: string[]
   ideas_per_round?: number          // ideas asked for at a time; more rounds for a large K
   cases?: string[] | null           // wiki case ids of one area: their patterns direct the run
+  case_area?: string | null         // a wiki domain or subdomain: the run is drawn from all its cases
   screen_metrics?: Record<string, number> | null   // metric -> the gain it must clear
   max_complexity?: Complexity | null              // the most complex a feature may be
+  mode?: 'model' | 'no_model'                     // the mode it ran in (src/mode.ts)
 }
 
 /** A feature's construction complexity, grouped (agent.complexity). */
@@ -114,8 +116,23 @@ export type WikiCase = {
   patterns: string[]                // the themes of its Patterns
 }
 
+/** The mode a use case runs in (agent.modes, src/mode.ts): what differs between them. */
+export type ModeInfo = {
+  name: 'model' | 'no_model'
+  screened: boolean                     // verified by the screen's fit, else by running
+  rows: string                          // what the rows features run on are, in words
+  levels: Record<string, string>        // what each feature level reads, in words
+  verifies: string                      // what makes a feature verified, in words
+}
+
+/** An analysis under Evaluate (agent.analyses): its page, and what it needs. */
+export type AnalysisInfo = { name: string; label: string; page: string; needs: 'cases' | 'evaluation'; help: string }
+
 export type Workspace = {
   name: string
+  analyses?: AnalysisInfo[]         // the pages under Evaluate this use case runs, in order
+  mode?: ModeInfo                   // with the model data, or the cases only (src/mode.ts)
+  case_domain?: string | null       // where a run's case ids may come from (agent.wiki.case_domain)
   trace_viewer?: string | null      // the trace viewer started beside the server, if any
   base_features: number
   id_column: string
@@ -614,7 +631,8 @@ export function scopeOf(raw: Record<string, any>): string {
 /** The theme pool an open exploration draws from - the wiki cases' patterns, then the
  *  themes made from the task description. */
 export type ThemePool = {
-  themes: { theme: string; runs: number; case?: string; pattern?: string }[]
+  themes: { theme: string; runs: number; case?: string; page?: string; pattern?: string }[]   // what an auto-discovery draws
+  examples?: string[]                 // the made themes: what a direction can be
   made: number | null
   stale: boolean                      // made for another task description
   ready: boolean                      // the task is described
@@ -646,4 +664,44 @@ export type Preliminary = {
   curves: Record<PreliminarySide, Record<string, CurvePoint[]>>
   timelines: Record<PreliminarySide, Record<string, Timeline>>   // case -> its rows
   notes: string[]
+}
+
+// ------------------------------------------------------------------ segments
+
+/** A column of the test data to cut segments by (agent.segments). */
+export type SegmentColumn =
+  | { name: string; kind: 'numeric'; quartiles: number[] }
+  | { name: string; kind: 'categorical'; values: string[]; n_values: number }
+
+/** An evaluated feature (or combination) Segmentation can cut: by its latest
+ *  evaluation that kept its scores. ``id`` is ``<eval_id>:<variant>``. */
+export type SegmentFeature = {
+  id: string; eval_id: string; variant: string; name: string; kind: 'feature' | 'combination'
+  members: string[]; description: string; direction: string; verdict: string | null
+  gini_gain: number | null; evaluated: number
+}
+
+export type SegmentGain = { value: number | null; gain: number | null }
+export type SegmentRow = {
+  label: string; n: number; target_mean: number | null; thin: boolean
+  cases?: boolean        // the target cases, from the evaluation's inference: each case at its last row
+  labelled?: boolean     // their rows carry the outcome - else capture is the share of cases flagged
+  base: Record<string, number | null>
+  features: Record<string, Record<string, SegmentGain>>    // pick id -> metric -> its value and gain
+}
+/** One condition of a segment (agent.segments._mask): a numeric range (lo inclusive,
+ *  hi exclusive), one value, the rest of a column's values, or no value. */
+export type SegmentCondition =
+  | { column: string; lo?: number | null; hi?: number | null }
+  | { column: string; eq: string }
+  | { column: string; not_in: string[] }
+  | { column: string; missing: true }
+/** A segment: its label, and the conditions that all hold for its rows. */
+export type SegmentDef = { label: string; conditions: SegmentCondition[] }
+/** The picked features within segments of test, the whole of it first. */
+export type Segments = {
+  columns: string[]; picks: string[]
+  evaluations: number
+  metrics: { name: string; label: string; higher_is_better: boolean }[]
+  segments: SegmentRow[]; min_rows: number
 }

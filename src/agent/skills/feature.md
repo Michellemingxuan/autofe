@@ -66,23 +66,11 @@ What makes an aggregate worth defining:
   payday or month-end rhythm; `day` when windows vary but must end exactly at
   the as-of date (a month that ends after it is left out whole).
 
-pandas example - a per-transaction aggregate of the last 7 days
-(`define_aggregate(name="<source>_7d", source="<source>", period="transaction",
-window_days=7, ...)`):
-
-```python
-def aggregate(spark, raw):
-    r = raw.assign(risky=raw["<amount>"].where(raw["<risk_score>"] < 0, 0.0))
-    return (r.groupby("<id>", as_index=False)
-             .agg(spend_7d=("<amount>", "sum"), n_txn_7d=("<amount>", "size"),
-                  max_txn_7d=("<amount>", "max"), risky_spend_7d=("risky", "sum"),
-                  n_merchants_7d=("<merchant>", "nunique")))
-```
+The code of both grains is under "Writing the code" - Examples.
 
 Read a linked source directly only for what needs single events (the exact
 day of the last payment, the gap between two events), and filter it to the
 window first.
-
 
 ## Before you propose
 
@@ -109,6 +97,10 @@ around it:
   feature's are refused until `differs` says what this one measures that it
   does not. Identical values (rank correlation 0.99 or more) are refused after
   the build. A refusal costs nothing.
+* **Constant?** A feature with one value, or none, on every screen row is not
+  fitted: nothing to measure. It is most often a mistake - a window, a key or a
+  threshold no row meets; the reply's `inputs` shows what the columns it read
+  hold.
 * **C1 - redundancy with the model?** `max_model_rho` is the largest |Spearman
   rho| between the feature and any one model column; `nearest` is that column.
   Above the limit it is a near-copy the model already has: build on other data,
@@ -162,7 +154,22 @@ How to stay within a cap of simple or moderate:
 When an idea cannot be written within the cap, say so and move to another idea -
 do not resend it trimmed until it no longer measures what it was for.
 
-## The contract
+## Name and describe
+
+`name`: snake_case, new, says what it is and over what window
+(`<measure>_<window>`, e.g. `<amount>_sum_90d`).
+`description`: one sentence a risk analyst would understand - what it measures
+and why it should carry default risk.
+
+## Writing the code
+
+Everything about the script itself is here: what it defines and returns, the
+slips that cost attempts, whole-frame operations, writing for the full data, and
+examples. The runner reads every script before it runs and refuses what can
+never work - a loop over rows, a column no frame has, a call that always fails -
+with the line and the way to write it; such a refusal costs no attempt.
+
+### The contract
 
 `screen_feature(name, description, level, code, idea, differs)` runs your
 script on the screen rows, checks it and scores it. `idea` names the idea the
@@ -184,8 +191,12 @@ Rules:
 * Return exactly two columns: the id column and `name`. One row per id. `base`
   has each id once - on the full data too, where the model rows can repeat an
   id - so start from `base[["<id>"]]` and map onto it; no de-duplication needed.
-* Ids with no events may be missing from the result - they become NaN. Fill
-  them yourself when "no events" has a meaning (a count of 0, say).
+* Missing values are fine: the models are trees, which split on missing as a
+  value of its own. Ids with no events may be missing from the result - they
+  become NaN. Leave a value missing when it is unknown or does not apply (a
+  ratio with no denominator, the days since an event that never happened); fill
+  only what "no events" truly means (a count or a sum of 0). Never fill just to
+  raise the non-missing rate.
 * Read sources and aggregates only through `sources["<name>"]`; mention each by
   its quoted name, so the runner joins it in.
 * Windows count back from `as_of`: `<event_date> >= as_of - 90 days`. Linkage has
@@ -194,17 +205,44 @@ Rules:
   `F.when(den > 0, num / den)` (spark). Infinite values are rejected.
 * No file reads, writes, or os/sys imports.
 
-pandas, the slips that cost attempts:
+### pandas slips that cost attempts
+
 * Dates: keep them as pandas Series - `(s["as_of"] - s["<event_date>"]).dt.days`.
   `.values` turns them into numpy `datetime64`, which has no `.days`, and
   `np.timedelta64(1, "M")` (months) is not supported - count days.
 * `base` has no `as_of`: every `sources[...]` row carries it.
 * Speed: filter rows first, then `groupby("<id>").agg(...)` - no loops over rows,
   ids or groups (see "No loops" below: the runner refuses them).
-* A ratio's denominator can be 0 or missing: guard it (see above), and fill
-  "no events" with what it means (a count of 0), not with 0 for everything.
+* Column names: read only columns a frame has, or ones your script makes. A name
+  no frame has (`customer_id` where the id column is `<id>`) is refused before it
+  runs.
+* A ratio's denominator can be 0 or missing: guard it (see above) - the result
+  is missing there, which is fine; fill "no events" only with what it means (a
+  count of 0), not with 0 for everything.
+* Months between two dates: `(a.dt.year - b.dt.year) * 12 + (a.dt.month - b.dt.month)`.
+  Not `pd.offsets.MonthEnd(<column>)` (an offset takes one number), not
+  `(period - period).astype(int)`, not `pd.Timedelta(n, "M")` - all fail.
+* A value per row from its group: `groupby(...)[col].transform(...)` - a
+  `groupby(...).apply(...)` result is indexed by the group and does not fit back
+  in a column. Compare two Series only once they are columns of one frame.
+* A merge key must have one type on both sides: `.astype(str)` each first.
+* A Series indexed by `<id>` (any `groupby("<id>")` result) put into a frame
+  with a plain index - `out = base[["<id>"]].copy(); out["f"] = s` - lines up
+  on the index, not the id: every row is missing. Map it by the id:
+  `out["f"] = out["<id>"].map(s)`, or merge `s.rename("f").reset_index()` on `<id>`.
+* History from base rows: base holds only the as-of rows the brief says per
+  customer. A `shift`, `rolling(n)` or streak over more rows than that is missing
+  everywhere - take a history from a source or an aggregate, whose rows before
+  the as-of date are it.
 
-## No loops - whole-frame operations only
+Two frames that both carry a column - every linked source and aggregate has
+`<id>`, `as_of` and its key - merged on fewer than all of them get `as_of_x` and
+`as_of_y`, and `m["as_of"]` fails. Select the columns first, as in the No loops example (`as_of`
+from one side only), or merge on `["<id>", "as_of", "<event_date>"]`. Count
+the rows meeting a condition with `df.assign(hit=cond).groupby("<id>")["hit"].sum()`
+- `groupby(...)[cond]` takes a column name, not a mask.
+
+### No loops - whole-frame operations only
 
 A feature, an aggregate or a linkage may not loop in Python over rows, ids or
 groups: `iterrows`, `itertuples`, `apply(..., axis=1)`, `for ... in
@@ -241,18 +279,11 @@ def build(spark, sources, base):
     return out
 ```
 
-Two frames that both carry a column - every linked source and aggregate has
-`<id>`, `as_of` and its key - merged on fewer than all of them get `as_of_x` and
-`as_of_y`, and `m["as_of"]` fails. Select the columns first, as above (`as_of`
-from one side only), or merge on `["<id>", "as_of", "<event_date>"]`. Count
-the rows meeting a condition with `df.assign(hit=cond).groupby("<id>")["hit"].sum()`
-- `groupby(...)[cond]` takes a column name, not a mask.
-
 A loop over a handful of fixed things - your own list of windows, of
 categories, of columns - is fine: `for days in (30, 90, 180):` builds three
 filters, not millions.
 
-## Scale - the screen is a sample
+### Scale - the screen is a sample
 
 Your script is tried on the screen rows, but a verified feature is computed
 again at evaluation on the full model data, against the whole of each source -
@@ -268,7 +299,7 @@ every id: often hundreds of millions of rows. Write every script for that:
 * Filter first: cut the events to your window (and to the categories you need)
   before any groupby, merge or sort.
 * A long source is summarised once with `define_aggregate`, not re-read by
-  every feature: a month per row instead of every event (see "Long sources").
+  every feature: a month per row instead of every event (see "Long sources" above).
 * **Many-to-many joins are the main danger.** A merge returns, for each key,
   the left rows with that key times the right rows with it. Two event-level
   frames joined on the id - a source with itself, two sources, events with
@@ -291,9 +322,24 @@ every id: often hundreds of millions of rows. Write every script for that:
   not finish, or not fit, on the full data. Treat it like a failure - the next
   script must be leaner.
 
+### Examples
+
 The examples show the shape of the code only. Names in `<angle brackets>` stand
-for real ones from your brief: `<id>` the id column, `<source>` a source,
-`<event_date>` and `<amount>` its columns, `<feature>` your feature's name.
+for real ones from your brief: `<source>` a source, `<event_date>` and `<amount>`
+its columns, `<feature>` your feature's name.
+
+pandas example - a per-transaction aggregate of the last 7 days
+(`define_aggregate(name="<source>_7d", source="<source>", period="transaction",
+window_days=7, ...)`):
+
+```python
+def aggregate(spark, raw):
+    r = raw.assign(risky=raw["<amount>"].where(raw["<risk_score>"] < 0, 0.0))
+    return (r.groupby("<id>", as_index=False)
+             .agg(spend_7d=("<amount>", "sum"), n_txn_7d=("<amount>", "size"),
+                  max_txn_7d=("<amount>", "max"), risky_spend_7d=("risky", "sum"),
+                  n_merchants_7d=("<merchant>", "nunique")))
+```
 
 pandas example (L2) - a monthly aggregate, then features on it. First the summary,
 once (`define_aggregate(name="<source>_by_month", source="<source>",
@@ -344,13 +390,6 @@ def build(spark, sources, base):
     agg = recent.groupBy("<id>").agg(F.sum("<amount>").alias("<feature>"))
     return base.select("<id>").join(agg, "<id>", "left").fillna({"<feature>": 0.0})
 ```
-
-## Name and describe
-
-`name`: snake_case, new, says what it is and over what window
-(`<measure>_<window>`, e.g. `<amount>_sum_90d`).
-`description`: one sentence a risk analyst would understand - what it measures
-and why it should carry default risk.
 
 Probe first when unsure of a column's type or range; a failed screen still
 uses an attempt.

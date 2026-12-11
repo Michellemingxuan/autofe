@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type {
   BaseModelCard, BoardRow, EvalResult, InferenceDetail, InferenceSummary, LlmCall, LlmCallFull,
   EvalSummary, Ev, Params, PathCheck, PoolFeature, QueuedRun, RequestItem, RunSummary, SetupView, Source, TargetCases,
-  ThemePool, WikiCase, Plugins, Preliminary, Workspace,
+  ThemePool, WikiCase, Plugins, Preliminary, SegmentColumn, SegmentDef, SegmentFeature, Segments, Workspace,
 } from './types'
 
 // Every backend route the UI uses, in the order of the journey. The server's
@@ -44,6 +44,10 @@ export const api = {
   themes: () => call<ThemePool>('/api/themes'),
   cases: () => call<WikiCase[]>('/api/cases'),
   plugins: () => call<Plugins>('/api/plugins'),
+  segmentColumns: () => call<SegmentColumn[]>('/api/segments/columns'),
+  segmentFeatures: () => call<SegmentFeature[]>('/api/segments/features'),
+  segments: (features: string[], segments: SegmentDef[]) =>
+    post<Segments>('/api/segments', { features, segments }),
   preliminary: (keys: string[], bin = 30, window = 365, compare: string[] | null = null, seed = 0) =>
     post<Preliminary>('/api/preliminary', { keys, bin, window, compare, seed }),
   makeThemes: () => post<ThemePool>('/api/themes'),

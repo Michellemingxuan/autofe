@@ -39,6 +39,15 @@ class FitResult:
     params: Dict[str, Any] = field(default_factory=dict)
 
 
+def _training_mean(target: np.ndarray, weight: Optional[np.ndarray], objective: str) -> float:
+    """The target's (weighted) mean on train - for a probability, kept inside (0, 1)."""
+    y = np.asarray(target, dtype=float)
+    keep = ~np.isnan(y)
+    w = None if weight is None else np.asarray(weight, dtype=float)[keep]
+    mean = float(np.average(y[keep], weights=w)) if keep.any() else 0.5
+    return float(np.clip(mean, 1e-6, 1 - 1e-6)) if objective.startswith(("binary:", "reg:logistic")) else mean
+
+
 def fit_booster(
     matrices: Mapping[str, np.ndarray],
     targets: Mapping[str, np.ndarray],
@@ -70,6 +79,14 @@ def fit_booster(
 
     weights = weights or {}
     run_params = {**dict(params), "nthread": nthread}
+    # Start from the training mean - the default rate - not xgboost 1.x's 0.5. Early
+    # stopping can end a fit after a few dozen small steps; from 0.5 its scores are
+    # still far above the real rate, so a calibration metric (accuracy, the score
+    # level) would judge where training stopped rather than the model. xgboost 2
+    # does this itself; a base_score set in the config stays.
+    if "base_score" not in run_params:
+        run_params["base_score"] = _training_mean(targets["train"], weights.get("train"),
+                                                  str(run_params.get("objective", "")))
 
     dmatrices = {
         split: xgb.DMatrix(

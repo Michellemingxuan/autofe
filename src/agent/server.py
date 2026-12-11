@@ -1,6 +1,7 @@
 """The backend the frontend talks to.
 
     PYTHONPATH=src python -m agent.server -c configs/synthetic_agent.yaml   # :49010
+    PYTHONPATH=src python -m agent.server -c configs/synthetic_cases.yaml   # no model: the cases only
     cd web && npm run build      # served at /     (or: npm run dev, :5173)
 
 The model-call trace viewer (agent.trace_viewer) starts with it, on :49020 -
@@ -78,7 +79,10 @@ The contract, page by page (``web/src/api.ts`` calls exactly these;
                                               (scored when the evaluation ends)
    POST   /api/inferences         {eval_id}   score the target cases with its every model
    GET    /api/inferences/<id>                how it went, its summaries, every case's scores
-   POST   /api/preliminary        {keys, bin, window, compare, seed}
+   POST   /api/preliminary        {keys, bin, window, compare, seed}  (the Comparison page)
+   GET    /api/segments/columns   the test data's columns to cut by
+   GET    /api/segments/features  the evaluated features Segmentation can cut
+   POST   /api/segments           {features, segments: [{label, conditions}]}: each feature per segment
                                               pool features on the target cases against
                                               non-cases: group statistics, curves over the
                                               days before the event, single timelines
@@ -111,6 +115,8 @@ from agent.memory import request_set
 from agent.tools.data_pull import request_lines
 from agent.execution import spark_available
 from agent import themes
+from agent.analyses import describe as describe_analyses
+from agent.wiki import case_domain as wiki_case_domain
 from agent.complexity import choices as complexity_choices
 from agent.session import LEVELS, Decision, RunParams, Session, screen_metric_choices
 from agent.setup import UPLOAD_LIMIT, Setup
@@ -294,7 +300,7 @@ def create_app(config_path: str, static_dir: str | None = None,
         if state["generating"]:
             return
         now = themes.pool(ws)
-        if not now["ready"] or not (force or now["stale"] or not now["themes"]):
+        if not now["ready"] or not (force or now["stale"] or not now["examples"]):
             return
         state.update(generating=True, error=None)
 
@@ -437,6 +443,10 @@ def create_app(config_path: str, static_dir: str | None = None,
         scope = w.scope()
         return jsonify({
             "name": c.run.name, "base_features": len(w.base_features),
+            # the mode (agent.modes): with the model data, or the cases only - what differs
+            "mode": w.mode.describe(),
+            # where a run's case ids may come from (agent.wiki.case_domain)
+            "case_domain": wiki_case_domain(c),
             "id_column": w.id_col, "id_format": c.data.id_format, "target": w.target,
             "screen_rows": {"fit": w.n_screen_train, "scored": len(w.screen) - w.n_screen_train},
             "additional_data_dir": c.discovery.additional_data.dir,
@@ -455,6 +465,8 @@ def create_app(config_path: str, static_dir: str | None = None,
                          "screen_metrics": RunParams(levels=["L1"]).resolve(w).screen_metrics,
                          "max_complexity": agent.max_complexity or "complex",
                          "levels": list(LEVELS), "level_weights": list(agent.level_weights)},
+            # The pages under Evaluate this use case runs (agent.analyses).
+            "analyses": describe_analyses(c),
             "choices": {"models": list(dict.fromkeys([agent.llm.model, *agent.models])),
                         "engines": ["pandas", *(["spark"] if spark_available() else []), "sql"], "levels": list(LEVELS),
                         "screen_metrics": screen_metric_choices(w),
@@ -498,7 +510,11 @@ def create_app(config_path: str, static_dir: str | None = None,
 
     @app.get("/api/cases")
     def get_cases():
-        return jsonify(themes.case_list())
+        # Only the cases a run may draw from: those of the use case's subdomain (case_domain).
+        from agent import wiki
+
+        area = wiki.case_domain(ctx["cfg"])
+        return jsonify(themes.case_list(area) if area else [])
 
     @app.post("/api/themes")
     def make_themes_now():
@@ -661,22 +677,35 @@ def create_app(config_path: str, static_dir: str | None = None,
         body = request.get_json(force=True)
         direction = (body.get("direction") or "").strip()
         cases = [str(c).strip() for c in (body.get("params") or {}).get("cases") or [] if str(c).strip()]
-        explore = not direction or bool(cases)
-        if cases:
+        area = str((body.get("params") or {}).get("case_area") or "").strip().strip("/")
+        explore = not direction or bool(cases) or bool(area)
+        if area:
+            # Drawn from every reviewed case of the use case's subdomain.
+            from agent.session import area_cases
+
+            try:
+                area, _ = area_cases(ctx["ws"], area)
+            except ValueError as exc:
+                return error(str(exc))
+            direction = f"Cases of {area}" + (f" - {direction}" if direction else "")
+        elif cases:
             # Drawn from chosen cases: their patterns are its themes; the analyst's
             # words, if any, ride along.
             try:
                 from agent import wiki
 
-                chosen = wiki.chosen_cases(cases)
+                chosen = wiki.chosen_cases(cases, area=wiki.case_domain(ctx["cfg"]))
             except ValueError as exc:
                 return error(str(exc))
             direction = "Cases: " + ", ".join(p.case_id for p in chosen) + (f" - {direction}" if direction else "")
         elif explore:
             # No direction: an open exploration - the agent draws its themes.
             if not themes.pool(ctx["ws"])["themes"]:
-                return error("no direction given and no themes to explore yet - write one, or "
-                             "make the theme pool in Setup (it is drawn from the task description)")
+                return error("no direction given and nothing to explore yet - write one, or "
+                             + ("make the themes in Setup (they are drawn from the task)"
+                                if ctx["ws"].mode.screened else
+                                "add reviewed cases with patterns to the wiki's "
+                                f"{wiki_case_domain(ctx['cfg']) or 'subdomain (agent.wiki.case_domain)'}"))
             direction = themes.OPEN
         with starting:
             blocked = start_blocked()
@@ -1009,6 +1038,30 @@ def create_app(config_path: str, static_dir: str | None = None,
             return jsonify(inference_result(ctx["ws"], infer_id))
         except FileNotFoundError as exc:
             return error(str(exc), 404)
+
+    @app.get("/api/segments/columns")
+    def get_segment_columns():
+        from agent.segments import segment_columns
+
+        return jsonify(segment_columns(ctx["ws"]))
+
+    @app.get("/api/segments/features")
+    def get_segment_features():
+        from agent.segments import segment_features
+
+        return jsonify(segment_features(ctx["ws"]))
+
+    @app.post("/api/segments")
+    def post_segments():
+        from agent.segments import segments
+
+        body = request.get_json(force=True) or {}
+        try:
+            defs = [{"label": str(d.get("label") or ""), "conditions": list(d.get("conditions") or [])}
+                    for d in body.get("segments") or []]
+            return jsonify(segments(ctx["ws"], [str(p) for p in body.get("features") or []], defs))
+        except (ValueError, KeyError) as error:
+            return jsonify({"error": str(error)}), 400
 
     @app.post("/api/preliminary")
     def post_preliminary():

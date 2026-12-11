@@ -26,7 +26,8 @@ C0 (before)  model history · code fingerprint · meaning              ── re
              ── the attempt is taken, the script runs on the screen rows ──
              script failed / wrong column                            ── failed: "script failed: …"
 C0 (after)   identical values                                        ── refuse: attempt given back
-             values saved (values/<name>.parquet), coverage recorded
+             values saved (values/<name>.parquet), coverage (non-missing rate) recorded
+constant     one value, or none, on every screen row                 ── fails: no fit
 C1, C2       on the built values                                     ── C1 fails: no fit
 C3           guards → fit base + feature → Gini gain, capture gain → gates
 verified     = the screen ran ok and no gate was missed
@@ -142,6 +143,21 @@ such as the same quantity computed by different code (`a/b` and `1/(b/a)`).
 
 ---
 
+## The constant check (after the build)
+
+A feature with no value, or one value, on every screen row fails before C1: there is
+nothing to measure. It is most often a mistake - a window, a key or a threshold no
+row meets - so the reply carries `inputs`, what the columns it read hold. It is not
+verified, not in the pool, and not counted against its idea (like a failed script);
+the board files it as `constant`, not as a screen error. A feature with no value at
+all also gets the two usual slips named: a Series indexed by the id put into a frame
+with a plain index, and a window over more of a customer's base rows than base holds.
+The brief states that depth up front, read from the screen ids, and beside each
+linked source and monthly or weekly aggregate how many rows an id has and how far
+back before its as-of date they reach.
+
+---
+
 ## C1 – redundancy with the model
 
 C1 asks whether the feature is a near-copy of a column the model already has.
@@ -243,7 +259,10 @@ attempt is spent.
 - **Estimator.** The same estimator and parameters as the final verdict
   (`validation.model.fit_booster`, `model.params`), so a screen gain and a verdict
   gain are the same kind of quantity.
-- **Rounds.** `discovery.screen_boost_rounds` (150).
+- **Rounds.** A family that trains a fixed number of trees (ugboost) fits
+  `model.num_boost_round` on the screen too - the evaluation's model exactly, every
+  parameter the same. One that stops early on valid (xgboost) has no count to copy:
+  the screen fits `discovery.screen_boost_rounds` (150).
 - **Rows.** It fits on the screen's train rows and scores on its held-out rows. It
   never scores on rows it fit, because in-sample a booster rebuilds a ratio from
   its inputs and the gain becomes noise. The held-out split is named `eval`, so
@@ -307,7 +326,7 @@ e.g. `min_gini_gain: 0.005` there).
 | `agent.checks.min_variable_gini` | null | C2 | a number makes C2 a gate |
 | `discovery.spike_factor` | 1000 | C3 guard | max \|value\| over its 99th percentile |
 | C3 redundancy guard (agent) | max(0.80, 0.99) = 0.99 | C3 guard | \|Spearman\| with a base column: the inherited limit (`discovery.redundancy_max_abs`, else `feature_selection.spearman.redundancy_max_abs`), raised to `REBUILT` while C1 is on. The discovery stage keeps 0.80 |
-| `discovery.screen_boost_rounds` | 150 | C3 | boosting rounds of the screen fit |
+| `discovery.screen_boost_rounds` | 150 | C3 | boosting rounds of the screen fit (xgboost; ugboost fits `model.num_boost_round`) |
 | `discovery.capture_percent` | 0.05 | C3 | top share of rows for the capture rate |
 | `agent.min_gini_gain` | 0.0 | C3 gate | the Gini gain must be strictly above this |
 | `agent.min_capture_gain` | null | C3 gate | the capture gain must be strictly above this, if set |

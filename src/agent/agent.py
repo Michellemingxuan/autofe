@@ -21,7 +21,7 @@ from agents.run import CallModelData, ModelInputData
 from agents.exceptions import ModelBehaviorError
 
 from agent import tools
-from agent.llm import build_model
+from agent.llm import build_model, model_settings
 from agent.llm_trace import TraceHooks, store_for
 from agent.tools.linkage import ensure_linked
 from agent.composer import compose, message
@@ -79,6 +79,10 @@ def _model(session: Session):
                        log_dir=Path(agent.run_dir) / "llm_logs")
 
 
+def _settings(session: Session, **extra: Any) -> ModelSettings:
+    return model_settings(session.ws.cfg.agent.llm, session.params.model, **extra)
+
+
 def build_agent(session: Session, stage: str = "propose") -> Agent:
     """The run's agent. A direction has two stages with one brief: the ideas,
     which may look at the data and answers with its ideas as structured output, then
@@ -91,6 +95,7 @@ def build_agent(session: Session, stage: str = "propose") -> Agent:
             instructions=instructions,
             tools=tools.for_agent(session, "ideas"),
             model=_model(session),
+            model_settings=_settings(session),
             output_type=FirstAnswer(tools.Ideas),
         )
     return Agent(
@@ -102,7 +107,7 @@ def build_agent(session: Session, stage: str = "propose") -> Agent:
         # then the verdicts, do not depend on each other. The SDK still runs the
         # (synchronous) tools one by one, in order. Feature screening stays one
         # call at a time: each result should shape the next idea.
-        model_settings=ModelSettings(parallel_tool_calls=session.l3_only),
+        model_settings=_settings(session, parallel_tool_calls=session.l3_only),
         tool_use_behavior=_stopper(session),
     )
 
@@ -183,14 +188,17 @@ async def _ideas_stage(session: Session, task: str) -> list[Any]:
 
 
 def _cases_message(session: Session) -> str:
-    """The start of a run drawn from chosen cases: which, of what area, and any words
-    the analyst added."""
+    """The start of a run drawn from chosen cases - or every case of the use case's
+    subdomain: which, of what area, and any words the analyst added."""
     from agent import wiki
 
     chosen = wiki.chosen_cases(session.params.cases)
     said = session.direction.split(" - ", 1)[1] if " - " in session.direction else ""
-    return message("cases", cases=", ".join(p.case_id for p in chosen), area=chosen[0].domain,
-                   note=f" The analyst adds: {said}" if said else "")
+    note = f" The analyst adds: {said}" if said else ""
+    if session.params.case_area:
+        return message("area_cases", area=session.params.case_area, n_cases=len(chosen), note=note)
+    return message("cases", cases=", ".join(p.case_id for p in chosen),
+                   area=chosen[0].domain, note=note)
 
 
 async def _direction(session: Session) -> None:
@@ -214,8 +222,20 @@ def _focus(session: Session) -> dict[str, Any]:
     """The upcoming round's focus engines, for its message."""
     from agent.board import preloaded_names
 
-    return {"focus": ", ".join(focus_engines(session)), "loaded": preloaded_names(session),
-            "min_focus": min(MIN_FOCUS, ideas_in_round(session))}
+    from agent.tools.ideas import _floors
+
+    focus = focus_engines(session)
+    n, most = ideas_in_round(session), session.params.ideas_per_round
+    min_lenses, min_engines, min_focus = _floors(n)
+    # The spread the answer is checked for, said before it is written: an answer that
+    # misses one is sent back, and each send-back is another whole call.
+    spread = (f"Your answer is checked for: {n} to {most} ideas; at least {min_engines} different "
+              f"engines - at least {min_focus} from {', '.join(focus)}"
+              + (f" and at least one from another engine" if min_engines > len(focus) else "")
+              + f"; at least {min_lenses} different lenses"
+              + ("; an idea for every level still wanted" if len(session.quota) > 1 else "") + ".")
+    return {"focus": ", ".join(focus), "loaded": preloaded_names(session),
+            "min_focus": min(MIN_FOCUS, n), "spread": spread}
 
 
 def _propose(session: Session) -> str:

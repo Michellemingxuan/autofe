@@ -439,13 +439,14 @@ class Inference:
 
     # ------------------------------------------------------------ the models
     def _score(self, variant: str, frame: pd.DataFrame) -> np.ndarray:
+        from validation import model_store
         from validation.families import model_file
         from validation.plugins import family_for
 
         cfg = self.ws.cfg
         fam = family_for(cfg)
         params = {**fam.defaults(cfg.model.task), **cfg.model.params}
-        model = fam.load(model_file(self.models, variant), params)
+        model = model_store.load(fam, model_file(self.models, variant), cfg.model.store, params)
         names = fam.feature_names(model) or []
         data = self.ws.cfg.data
         suffix = data.missing_indicators.suffix

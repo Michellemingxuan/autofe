@@ -72,7 +72,7 @@ class Keeper:
         if kind[0] == "case":
             if not _CASE_ID.fullmatch(parts[-1]):
                 return pid, (f"{pid!r}: a case page is named by its case id - the reviewed customer "
-                             "or account, e.g. domains/customer_management/cdss_us_sbs/cases/CR-20931")
+                             "or account, e.g. domains/credit_risk/cdss_us_sbs/cases/CR-20931")
         elif not _NAME.fullmatch(parts[-1]):
             return pid, f"{pid!r}: use snake_case names"
         if self.only and (kind[0] not in ("page", "subdomain") or kind[1] != self.only):

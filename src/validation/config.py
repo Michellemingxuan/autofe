@@ -77,6 +77,10 @@ class DataConfig:
     # A column beside the features that a model family needs - ugboost's treatment
     # (validation.families); never a feature.
     treatment: Optional[str] = None
+    # A use case with no model dataset: only the target cases (their rows and wiki
+    # case pages). Features are built on the cases, and only the analyses that need
+    # no model are offered (agent.analyses).
+    no_model: bool = False
     id_cols: List[str] = field(default_factory=list)
     # How the id encodes its parts - the join keys and the as-of date - in words
     # a reader (the model agent, say) can act on.
@@ -160,6 +164,16 @@ class FeatureSelectionConfig:
 
 
 @dataclass
+class StoreConfig:
+    """Where trained models are kept (validation.model_store): the models folder, or -
+    ``uri`` set - a GCS bucket, for models too big to keep locally (ugboost with
+    thousands of trees). Private environment only."""
+    uri: str = ""                      # gs://<bucket>/<prefix>; empty: the models folder
+    tools_path: Optional[str] = None   # the folder with the upload_to_gcs tool and gcs_data_manager
+    module: Optional[str] = None       # the tool's module name; None: found in tools_path
+
+
+@dataclass
 class TuningConfig:
     """Random search over XGBoost hyperparameters, scored on the valid split.
 
@@ -206,10 +220,14 @@ class ModelConfig:
     base_cache_dir: Optional[str] = None
     threads_per_model: Optional[int] = None  # None -> divide cores across variants
     tuning: TuningConfig = field(default_factory=TuningConfig)
+    # Keep the models in a GCS bucket instead of the models folder (validation.model_store).
+    store: StoreConfig = field(default_factory=StoreConfig)
 
     def __post_init__(self):
         if isinstance(self.tuning, dict):
             self.tuning = _subset(TuningConfig, self.tuning)
+        if isinstance(self.store, dict):
+            self.store = _subset(StoreConfig, self.store)
 
 
 @dataclass
@@ -290,12 +308,17 @@ class LLMConfig:
     backend: str = "openai"           # openai | safechain
     model: str = "gpt-4o-mini"        # an openai name, or a safechain key
     reasoning_effort: Optional[str] = None
-    # ^ low | medium | high, or None. ONLY reasoning models accept it; gpt-4o
-    #   rejects it outright with a 400, so it must stay None alongside one.
+    # ^ minimal | low | medium | high. Sent to reasoning models only (gpt-5 and up,
+    #   the o-series) - gpt-4.1 and gpt-4o reject it, so for them it is ignored.
+    #   None: low - a reasoning model's own default (medium) spends far longer per
+    #   call, and discovery makes dozens of calls (agent.llm.model_settings).
+    verbosity: Optional[str] = None
+    # ^ low | medium | high: how long gpt-5's answers run; None leaves the model's.
     system_prompt: str = ""
     # Calls stall rather than slow down: a call still running at stall_retry_s is
     # re-issued, and timeout_s stays generous enough that the retry can outlast a
-    # stall that does resolve. See discovery/llm.py.
+    # stall that does resolve. See discovery/llm.py. Left at these defaults, a
+    # reasoning model (gpt-5 ...) gets 360s and 150s (agent.llm.timeouts).
     timeout_s: float = 180.0
     stall_retry_s: float = 40.0
     max_attempts: int = 3
@@ -448,6 +471,9 @@ class DiscoveryConfig:
     # To keep valid independent, sample both files from disjoint rows of train.
     screen_data: str = "splits"
     screen_paths: Dict[str, str] = field(default_factory=dict)
+    # Boosting rounds of the screen's fit, for a family that stops early on valid
+    # (xgboost). One that trains a fixed number (ugboost) fits model.num_boost_round
+    # on the screen too - the evaluation's model exactly.
     screen_boost_rounds: int = 200
     # What the columns mean. Without this a proposer sees "X36" and can only
     # guess; with it, real-world knowledge becomes usable, which is the whole
@@ -553,13 +579,17 @@ class WikiConfig:
     """The idea engines' wiki (agent.wiki, wiki/ at the repo's root): which domain the
     model belongs to, and how much it reads of the others."""
     # The model's home: a subdomain of wiki/domains - <domain>/<subdomain>, e.g.
-    # customer_management/cdss_us_sbs (the domains: underwriting,
-    # customer_management, fraud, marketing). Every other subdomain is a
+    # credit_risk/cdss_us_sbs (the domains: underwriting,
+    # credit_risk, fraud, marketing). Every other subdomain is a
     # cross-domain. None: every one is.
     domain: Optional[str] = None
     # A cross-domain's single cases: summary - closed, its cases/summary.md says
     # what they teach together; open - readable like the home domain's.
     cross_domain_cases: str = "summary"
+    # Where a run's reviewed cases come from (Discover's "draw it from reviewed
+    # cases"): one <domain>/<subdomain> of wiki/domains - a case of any other is
+    # refused. None: the model's home (``domain``); with no home, no cases.
+    case_domain: Optional[str] = None
 
 
 @dataclass
@@ -656,8 +686,17 @@ class AgentConfig:
         if self.wiki.cross_domain_cases not in ("summary", "open"):
             raise ValueError("agent.wiki.cross_domain_cases must be summary|open, "
                              f"got {self.wiki.cross_domain_cases!r}")
+        area = (self.wiki.case_domain or "").strip("/")
+        if area and area.count("/") != 1:
+            raise ValueError("agent.wiki.case_domain must be one subdomain, <domain>/<subdomain> "
+                             f"(e.g. credit_risk/cdss_us_sbs), got {self.wiki.case_domain!r}")
         if isinstance(self.llm, dict):
             self.llm = _subset(LLMConfig, self.llm)
+        if self.llm.reasoning_effort not in (None, "minimal", "low", "medium", "high"):
+            raise ValueError("agent.llm.reasoning_effort must be minimal|low|medium|high, "
+                             f"got {self.llm.reasoning_effort!r}")
+        if self.llm.verbosity not in (None, "low", "medium", "high"):
+            raise ValueError(f"agent.llm.verbosity must be low|medium|high, got {self.llm.verbosity!r}")
         if isinstance(self.timeouts, dict):
             self.timeouts = _subset(TimeoutsConfig, self.timeouts)
         if isinstance(self.checks, dict):
@@ -679,6 +718,9 @@ class Config:
     # A use case's own model families, metrics and group statistics: python files,
     # from the project root (validation.plugins).
     plugins: List[str] = field(default_factory=list)
+    # The analyses its evaluation runs, by name (agent.analyses: comparison,
+    # metrics, segments, inference); None: those its task fits.
+    analyses: Optional[List[str]] = None
 
     @classmethod
     def from_dict(cls, payload: Dict[str, Any]) -> "Config":
@@ -695,7 +737,9 @@ class Config:
             verdict=_subset(VerdictConfig, payload.pop("verdict", None)),
             agent=_subset(AgentConfig, payload.pop("agent", None)),
             plugins=list(payload.pop("plugins", None) or []),
+            analyses=(None if payload.get("analyses") is None else list(payload.pop("analyses"))),
         )
+        payload.pop("analyses", None)
         if payload:
             raise ValueError(f"unknown top-level config section(s): {sorted(payload)}")
         return cfg

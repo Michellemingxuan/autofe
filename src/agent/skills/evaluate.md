@@ -11,8 +11,10 @@ description: Read a screen result and decide the next attempt - refine, move on,
 * `capture_gain` - the same, for capture rate at the top of the ranking.
 * `gates` - the analyst's minimum gains for this run. Verified means every
   gate set is cleared.
-* `coverage` - share of screen rows with a value. Low coverage caps what a
-  feature can add.
+* `coverage` - the non-missing rate: the share of screen rows with a value.
+  Missing is fine - the models are trees and use it as information - so a low
+  rate is not a fault: the feature speaks for fewer customers, and the gain says
+  whether that is worth it. Do not fill values to raise it.
 * `reason` - why it failed: a script error, an infinite value, redundancy with
   a base column (|rho| over the limit), or a gain below a gate.
 

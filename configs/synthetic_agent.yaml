@@ -61,8 +61,9 @@ agent:
   min_gini_gain: 0.0          # analyst gates on the screen; min_capture_gain: off unless set
   run_dir: outputs/agent
   wiki:                                     # the idea engines' wiki (wiki/, docs/wiki_layout.md)
-    domain: customer_management/pot_us_sbs  # the model's home: <domain>/<subdomain>; the others - cdss_us_sbs - are cross-domains
+    domain: credit_risk/pot_us_sbs  # the model's home: <domain>/<subdomain>; the others - cdss_us_sbs - are cross-domains
     cross_domain_cases: summary             # summary: other subdomains' cases closed, their summary open | open
+    case_domain: credit_risk/cdss_us_sbs   # Discover's reviewed cases: of this subdomain only
   checks:                                   # the cheap checks before the screen's fit
     same_values: 0.99                       # C0: refuse a feature this rank-correlated with an earlier one
     same_meaning: 0.6                       # C0: this close in words to an earlier one -> must say what differs (null: off)
@@ -78,6 +79,10 @@ feature_selection:
   enabled: true
   spearman:
     redundancy_max_abs: 0.80
+
+# The analyses under Evaluate (src/agent/analyses.py): comparison | metrics |
+# segments | inference (binary only). Unset: every one the task fits.
+analyses: [metrics, segments, inference]
 
 model:
   task: binary

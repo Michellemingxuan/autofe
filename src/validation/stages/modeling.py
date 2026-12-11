@@ -132,7 +132,9 @@ def _train_variant(
     family: str = "xgboost",
     plugin_paths: Optional[List[str]] = None,
     columns: Optional[Dict[str, pd.DataFrame]] = None,
+    store: Any = None,
 ) -> ModelResult:
+    from validation import model_store
     from validation.plugins import family_for
 
     result = ModelResult(name=spec.name, features=list(spec.features), note=spec.note)
@@ -163,7 +165,7 @@ def _train_variant(
 
         if model_dir:
             Path(model_dir).mkdir(parents=True, exist_ok=True)
-            result.model_path = str(fam.save(booster, Path(model_dir) / spec.name))
+            result.model_path = str(model_store.save(fam, booster, Path(model_dir) / spec.name, store))
     except Exception as exc:  # a single bad variant should not sink the run
         result.error = f"{type(exc).__name__}: {exc}"
         logger.exception("variant %s failed", spec.name)
@@ -414,7 +416,7 @@ def run_modeling(
             verbose_eval=cfg.model.verbose_eval, nthread=nthread,
             model_dir=str(model_dir) if (model_dir and cfg.model.save_models) else None,
             tuned=cfg.model.tuning.enabled, family=cfg.model.family,
-            plugin_paths=list(cfg.plugins), columns=columns,
+            plugin_paths=list(cfg.plugins), columns=columns, store=cfg.model.store,
         ) if to_train else []
 
     by_name = {r.name: r for r in trained}

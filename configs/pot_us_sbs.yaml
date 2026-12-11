@@ -116,7 +116,7 @@ discovery:
   screen_paths:
     train: data/pot_us_sbs/screen_train.csv
     valid: data/pot_us_sbs/screen_valid.csv
-  screen_boost_rounds: 150
+  screen_boost_rounds: 150           # not for ugboost: its screen fits model.num_boost_round, as evaluation does
   metric: adj_gini
   categorical_columns: []
   column_descriptions_path: data/pot_us_sbs/column_descriptions.json
@@ -137,8 +137,9 @@ agent:
   min_gini_gain: 0.0
   run_dir: outputs/agent_pot_us_sbs
   wiki:
-    domain: customer_management/pot_us_sbs   # TODO: the model's home in the wiki
+    domain: credit_risk/pot_us_sbs   # TODO: the model's home in the wiki
     cross_domain_cases: summary
+    case_domain: credit_risk/pot_us_sbs   # Discover's reviewed cases: of this subdomain only
   checks:
     same_values: 0.99
     same_meaning: 0.6
@@ -194,6 +195,11 @@ model:
   num_boost_round: 2400               # num_trees
   early_stopping_rounds: 50           # not used by ugboost
   threads_per_model: 12               # nthread
+  # 2400 trees make a big PMML: kept in the bucket, streamed up with no local copy; the
+  # models folder keeps a pointer (src/validation/model_store.py). Empty uri: kept locally.
+  store:
+    uri: ""                           # TODO: gs://<bucket>/<prefix>/model_agent/pot_us_sbs
+    tools_path: null                  # TODO: the folder with the upload_to_gcs tool and gcs_data_manager
   variants: [base, base_plus_new, leave_one_in]
   tuning:
     enabled: false

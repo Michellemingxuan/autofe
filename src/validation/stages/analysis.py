@@ -20,7 +20,7 @@ original analysis stage.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
@@ -129,13 +129,20 @@ def _metrics_for_variant(
 # SHAP
 # --------------------------------------------------------------------------- #
 def _contributions_for_variant(result: ModelResult, frame: pd.DataFrame, chunk_size: int,
-                               family: str, plugin_paths: Optional[List[str]]) -> pd.DataFrame:
+                               family: str, plugin_paths: Optional[List[str]],
+                               store: Any = None) -> pd.DataFrame:
     """Mean |contribution| per feature from another family's own per-row contributions;
     none when the family gives none (its features then have no SHAP rank)."""
     from validation.plugins import family_for
 
+    from validation import model_store
+    from validation.families import ModelFamily
+
     fam = family_for(family, plugin_paths)
-    model = fam.load(result.model_path)
+    if type(fam).contributions is ModelFamily.contributions:   # none to give: not even loaded
+        logger.info("%s gives no per-row contributions: no SHAP ranks for %s", family, result.name)
+        return pd.DataFrame()
+    model = model_store.load(fam, result.model_path, store)
     sample = frame[result.features].to_numpy(dtype=np.float32, copy=False)
     sum_abs, n_rows = np.zeros(len(result.features)), 0
     for start in range(0, sample.shape[0], max(1, int(chunk_size))):
@@ -164,6 +171,7 @@ def _shap_for_variant(
     chunk_size: int,
     family: str = "xgboost",
     plugin_paths: Optional[List[str]] = None,
+    store: Any = None,
 ) -> pd.DataFrame:
     """Mean |SHAP| per feature for one variant, computed in row chunks.
 
@@ -178,14 +186,17 @@ def _shap_for_variant(
         return pd.DataFrame()
 
     if family != "xgboost":
-        return _contributions_for_variant(result, frame, chunk_size, family, plugin_paths)
+        return _contributions_for_variant(result, frame, chunk_size, family, plugin_paths, store)
 
     import xgboost as xgb
 
     sample = frame[result.features].to_numpy(dtype=np.float32, copy=False)
 
+    from validation import model_store
+
     booster = xgb.Booster()
-    booster.load_model(result.model_path)
+    with model_store.fetched(result.model_path, store) as local:
+        booster.load_model(str(local))
     booster.set_param("nthread", nthread)
 
     try:
@@ -467,6 +478,7 @@ def _run_shap(
             chunk_size=chunk_size,
             family=cfg.model.family,
             plugin_paths=list(cfg.plugins),
+            store=cfg.model.store,
         )
 
     for result, computed in zip(explainable, frames):

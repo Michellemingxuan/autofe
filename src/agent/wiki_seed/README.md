@@ -9,9 +9,9 @@ reviews, notes - each item tagged with where it belongs:
     ---
     source: who or what it comes from
     ---
-    ## KB [customer_management/cdss_us_sbs]
+    ## KB [credit_risk/cdss_us_sbs]
     - one knowledge point per bullet
-    ## Case CR-30412 [customer_management/cdss_us_sbs]
+    ## Case CR-30412 [credit_risk/cdss_us_sbs]
     the case review
 
 The rest of this folder is kept by the agent: each raw file is folded into the
@@ -20,7 +20,7 @@ updated, merged or removed - and committed (`git log` here shows every change an
 why; `log.md` too). The counts are how often features drawn from a point held up
 or failed in evaluation. Edits by hand outside `raw/` are kept but recorded as such.
 
-* `domains/<domain>/` - underwriting, customer_management, fraud, marketing: an
+* `domains/<domain>/` - underwriting, credit_risk, fraud, marketing: an
   `index.md`, pages true across the domain, and subdomains - one use case each
 * `domains/<domain>/<subdomain>/` - `index.md`, subpages, and `cases/` (one page per reviewed
   case, named by its case id - `CR-20931.md`: Key points, Findings, Patterns - and

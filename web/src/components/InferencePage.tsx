@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useState } from 'react'
 import { api, usePolled } from '../api'
 import { navigate } from '../App'
 import type { InferenceDetail, TargetCases, TimelinePoint } from '../types'
-import { signed } from './EvalPanel'
+import { points } from '../format'
 import s from './InferencePage.module.css'
 
 const SHARES = [0.01, 0.02, 0.05, 0.1, 0.2]
@@ -311,7 +311,7 @@ function ModelTable({ models, rule, current, onPick }: {
                   <div className={s.mono}><span className={s.chev}>{on ? '▾' : '▸'}</span>base + {variantName(m.variant)}</div>
                   <div className={s.meta}>evaluated {when(m.evaluated)}</div>
                 </td>
-                <td className={s.num}>{signed(m.gini)}</td>
+                <td className={s.num}>{points(m.gini)}</td>
                 <td>{cut ? <OutcomeBar counts={counts} total={rows.length} />
                          : <span className={s.meta}>no cutoff at this share</span>}</td>
                 <td className={s.num}>{flagged('base')} → <b className={flagged('model') > flagged('base') ? s.goodInk

@@ -3,22 +3,12 @@ import { api, usePolled } from '../api'
 import { navigate } from '../App'
 import type { BaseModelCard, EvalResult, InferenceDetail } from '../types'
 import { ConfirmButton } from './ConfirmButton'
-import { EvalPanel, pct, signed } from './EvalPanel'
+import { EvalPanel, change, pct } from './EvalPanel'
+import { metricChange, metricValue, points, pctOf as pctValue } from '../format'
 import { ahead, OutcomeBar, summarise, type Model } from './InferencePage'
+import { HideButton, Properties, hideable, useHidden } from './Properties'
 import s from './ResultsPage.module.css'
 
-const Eye = () => (
-  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-    <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z" /><circle cx="12" cy="12" r="3" />
-  </svg>
-)
-const EyeOff = () => (
-  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-    <path d="M17.94 17.94A10.07 10.07 0 0 1 12 19c-7 0-11-7-11-7a18.45 18.45 0 0 1 5.06-5.94" />
-    <path d="M9.9 4.24A9.12 9.12 0 0 1 12 5c7 0 11 7 11 7a18.5 18.5 0 0 1-2.16 3.19" />
-    <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24" /><line x1="1" y1="1" x2="23" y2="23" />
-  </svg>
-)
 const tone = (x: number | null | undefined) => (x == null || x === 0 ? '' : x > 0 ? s.up : s.down)
 const when = (ts: number) => new Date(ts * 1000).toLocaleString([], {
   month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
@@ -92,23 +82,15 @@ export function ResultsPage({ selected }: { selected: string | null }) {
   }, [results, plugins])
   const metricOf = (name: string) => plugins?.metrics.find((m) => m.name === name)
 
-  // The gain columns you chose to see - every one unless hidden; kept in this browser.
-  const [hidden, setHidden] = useState<string[]>(() => {
-    try { return JSON.parse(localStorage.getItem('autofe.results.hidden') ?? '[]') } catch { return [] }
-  })
+  // The gain columns you chose to see - every one unless hidden (Properties); kept in this browser.
+  const visible = useHidden('autofe.results.hidden')
+  const { shown, toggle: toggleColumn } = visible
   const columns = [
     { key: 'gini', label: 'Δ Gini' },
     ...captures.map((c) => ({ key: `capture:${c}`, label: `Δ capture ${c.slice(3)}%` })),
     ...metrics.map((m) => ({ key: `metric:${m}`, label: `Δ ${metricOf(m)?.label ?? m}` })),
     { key: 'level', label: 'Score level change' },
   ]
-  const shown = (key: string) => !hidden.includes(key)
-  const keepHidden = (next: string[]) => {
-    setHidden(next)
-    try { localStorage.setItem('autofe.results.hidden', JSON.stringify(next)) } catch { /* not kept */ }
-  }
-  const toggleColumn = (key: string) => keepHidden(shown(key) ? [...hidden, key] : hidden.filter((k) => k !== key))
-  const [propsOpen, setPropsOpen] = useState(false)
   const nShown = columns.filter((c) => shown(c.key)).length
 
   // Every evaluation of each variant - the latest is the row, all go when it is removed.
@@ -145,16 +127,13 @@ export function ResultsPage({ selected }: { selected: string | null }) {
   const Head = ({ k, label, num = true, hint, hide }: {
     k: SortKey; label: string; num?: boolean; hint?: string; hide?: string
   }) => (
-    <th className={`${num ? s.num : ''} ${hide ? s.hideable : ''}`} title={hint}>
+    <th className={`${num ? s.num : ''} ${hide ? hideable : ''}`} title={hint}>
       <button className={`${s.sortBtn} ${sort.key === k ? s.sorted : ''}`}
               onClick={() => setSort({ key: k, desc: sort.key === k ? !sort.desc : k !== 'name' })}>
         {label}{sort.key === k ? (sort.desc ? ' ↓' : ' ↑') : ''}
       </button>
-      {hide && (
-        // As in Notion: hide a column from its header; Properties brings it back.
-        <button className={s.hideColumn} title="Hide this column" aria-label={`Hide ${label}`}
-                onClick={() => toggleColumn(hide)}><EyeOff /></button>
-      )}
+      {/* As in Notion: hide a column from its header; Properties brings it back. */}
+      {hide && <HideButton label={label} onHide={() => toggleColumn(hide)} />}
     </th>
   )
 
@@ -174,15 +153,15 @@ export function ResultsPage({ selected }: { selected: string | null }) {
     </td>
   ) : (
     <>
-      {shown('gini') && <td className={`${s.num} ${s.gain} ${tone(r.gini_gain)}`}>{signed(r.gini_gain)}</td>}
+      {shown('gini') && <td className={`${s.num} ${s.gain} ${tone(r.gini_gain)}`}>{points(r.gini_gain)}</td>}
       {captures.filter((c) => shown(`capture:${c}`)).map((c) => (
-        <td key={c} className={`${s.num} ${tone(r.capture_gain[c])}`}>{signed(r.capture_gain[c], 3)}</td>
+        <td key={c} className={`${s.num} ${tone(r.capture_gain[c])}`}>{points(r.capture_gain[c])}</td>
       ))}
       {metrics.filter((m) => shown(`metric:${m}`)).map((m) => {
-        // The gain is the improvement - for an error or a deviation, its fall - so
-        // + is better, and green, for every metric.
+        // Shown as the change, model minus base; coloured by the gain - green when
+        // better, so a fall in an error or a deviation is negative and green.
         const v = r.metric_gain?.[m] ?? null
-        return <td key={m} className={`${s.num} ${tone(v)}`}>{signed(v, 4)}</td>
+        return <td key={m} className={`${s.num} ${tone(v)}`}>{metricChange(m, change(v, metricOf(m)?.higher_is_better), metricOf(m)?.format)}</td>
       })}
       {shown('level') && Level(r)}
     </>
@@ -195,7 +174,7 @@ export function ResultsPage({ selected }: { selected: string | null }) {
       {metrics.filter((m) => shown(`metric:${m}`)).map((m) => (
         <Head key={m} k={`metric:${m}`} label={`Δ ${metricOf(m)?.label ?? m}`} hide={`metric:${m}`}
               hint={[metricOf(m)?.help,
-                     metricOf(m)?.higher_is_better === false ? 'Δ is its fall: + is better' : '',
+                     metricOf(m)?.higher_is_better === false ? 'Lower is better: a fall is negative, and green' : '',
                      metricOf(m)?.source !== 'built-in' ? `from ${metricOf(m)?.source}` : '']
                 .filter(Boolean).join(' · ') || undefined} />
       ))}
@@ -249,7 +228,7 @@ export function ResultsPage({ selected }: { selected: string | null }) {
 
       <div className={`${s.body} ${pick ? s.withPanel : ''}`}>
       <div className={s.main}>
-      <ModelCard card={base ?? null} />
+      <ModelCard card={base ?? null} columns={columns.filter((c) => shown(c.key))} />
       <section className={s.card}>
         <div className={s.toolbar}>
           <input className={s.search} value={query} placeholder="Filter by feature, combination or direction"
@@ -260,40 +239,7 @@ export function ResultsPage({ selected }: { selected: string | null }) {
             <input type="checkbox" checked={screen} onChange={(e) => showScreen(e.target.checked)} />
             Show screen results
           </label>
-          <div className={s.props}>
-            <button className={`${s.propsBtn} ${propsOpen ? s.propsBtnOn : ''}`} onClick={() => setPropsOpen(!propsOpen)}
-                    title="Which gain columns the tables show">
-              Properties{hidden.length ? ` · ${hidden.length} hidden` : ''}</button>
-            {propsOpen && (
-              <>
-                <div className={s.propsShade} onClick={() => setPropsOpen(false)} />
-                <div className={s.propsPanel}>
-                  {(['shown', 'hidden'] as const).map((part) => {
-                    const list = columns.filter((c) => (part === 'shown') === shown(c.key))
-                    return (
-                      <div key={part} className={s.propsPart}>
-                        <div className={s.propsHead}>
-                          <span>{part === 'shown' ? 'Shown in table' : 'Hidden in table'}</span>
-                          {list.length > 0 && (
-                            <button onClick={() => keepHidden(part === 'shown' ? columns.map((c) => c.key) : [])}>
-                              {part === 'shown' ? 'Hide all' : 'Show all'}</button>
-                          )}
-                        </div>
-                        {list.map((c) => (
-                          <button key={c.key} className={s.propsRow} onClick={() => toggleColumn(c.key)}
-                                  title={part === 'shown' ? 'Hide' : 'Show'}>
-                            <span>{c.label}</span>
-                            {part === 'shown' ? <Eye /> : <EyeOff />}
-                          </button>
-                        ))}
-                        {!list.length && <div className={s.propsEmpty}>{part === 'shown' ? 'None' : 'No hidden properties'}</div>}
-                      </div>
-                    )
-                  })}
-                </div>
-              </>
-            )}
-          </div>
+          <Properties columns={columns} state={visible} />
           {rows.length > 0 && (
             <button className={s.download} disabled={downloading}
                     title="Every row shown - the filter applies - with its metrics and its target cases, as CSV"
@@ -385,9 +331,9 @@ export function ResultsPage({ selected }: { selected: string | null }) {
                           </td>
                           {screen && (
                             <>
-                              <td className={`${s.num} ${s.screenCol}`}>{signed(r.screen_gain)}</td>
+                              <td className={`${s.num} ${s.screenCol}`}>{points(r.screen_gain)}</td>
                               <td className={`${s.num} ${s.screenCol}`}>
-                                {r.screen_variable_gini != null ? r.screen_variable_gini.toFixed(3) : <span className={s.dim}>–</span>}</td>
+                                {r.screen_variable_gini != null ? pctValue(r.screen_variable_gini) : <span className={s.dim}>–</span>}</td>
                             </>
                           )}
                           <td>{r.level ? <span className={s.level}>{r.level}</span> : <span className={s.dim}>–</span>}</td>
@@ -396,7 +342,7 @@ export function ResultsPage({ selected }: { selected: string | null }) {
                           <td className={s.num}>
                             {r.variable_gini != null
                               ? <span className={screen && r.screen_variable_gini && r.variable_gini < r.screen_variable_gini / 2 ? s.levelShift : ''}>
-                                  {r.variable_gini.toFixed(3)}</span>
+                                  {pctValue(r.variable_gini)}</span>
                               : r.variable_gini_note
                                 ? <span className={s.noSignal} title={r.variable_gini_note}>
                                     {r.variable_gini_note.startsWith('empty') ? 'empty' : 'constant'}</span>
@@ -632,8 +578,9 @@ function memberRanks(r: EvalResult) {
     .sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity))
 }
 
-/** The base model every row is measured against: how it scores, on what, and what drives it. */
-function ModelCard({ card }: { card: BaseModelCard | null }) {
+/** The base model every row is measured against: how it scores, on what, and what drives it.
+ *  Its metrics are the table's gain columns, in their order - the shown ones. */
+function ModelCard({ card, columns }: { card: BaseModelCard | null; columns: { key: string; label: string }[] }) {
   const [open, setOpen] = useState(true)
   if (!card) {
     return (
@@ -645,11 +592,23 @@ function ModelCard({ card }: { card: BaseModelCard | null }) {
   }
   const { splits } = card
   const top = card.drivers[0]?.share || 1
-  const pctOf = (x: number | null | undefined) => (x == null ? '–' : `${(x * 100).toFixed(1)}%`)
+  const pctOf = (x: number | null | undefined) => pctValue(x)
+  const metricRows = columns.flatMap((c) => {
+    const label = c.label.replace(/^Δ\s*/, '')
+    const named = label.charAt(0).toUpperCase() + label.slice(1)
+    if (c.key === 'gini') return [{ label: 'Gini', values: splits.map((sp) => pctOf(card.gini[sp])) }]
+    if (c.key.startsWith('capture:')) {
+      const by = card.capture[c.key.slice(8)]
+      return by ? [{ label: named, values: splits.map((sp) => pctOf(by[sp])) }] : []
+    }
+    if (c.key.startsWith('metric:')) {
+      const by = card.metrics?.[c.key.slice(7)]
+      return by ? [{ label: named, values: splits.map((sp) => metricValue(c.key.slice(7), by[sp])) }] : []
+    }
+    return []                                    // a change, not a metric: base has none
+  })
   const rows: { label: string; values: (string)[] }[] = [
-    { label: 'Gini', values: splits.map((sp) => card.gini[sp]?.toFixed(4) ?? '–') },
-    ...Object.entries(card.capture).map(([k, by]) => ({
-      label: `Capture top ${k.slice(3)}%`, values: splits.map((sp) => pctOf(by[sp])) })),
+    ...metricRows,
     { label: 'Rows', values: splits.map((sp) => card.data[sp]?.rows.toLocaleString() ?? '–') },
     { label: `Default rate`, values: splits.map((sp) => pctOf(card.data[sp]?.default_rate)) },
   ]
@@ -659,7 +618,7 @@ function ModelCard({ card }: { card: BaseModelCard | null }) {
         <span className={s.chev}>{open ? '▾' : '▸'}</span>
         <span className={s.modelTitle}>Base model</span>
         <span className={s.modelFacts}>
-          {card.family && card.family !== 'xgboost' ? card.family : 'XGBoost'} · <b>{card.n_features.toLocaleString()}</b> features · test Gini <b>{card.gini.test?.toFixed(4) ?? '–'}</b>
+          {card.family && card.family !== 'xgboost' ? card.family : 'XGBoost'} · <b>{card.n_features.toLocaleString()}</b> features · test Gini <b>{pctOf(card.gini.test)}</b>
         </span>
         <span className={s.meta}>target <code>{card.target}</code> · from the evaluation of {when(card.evaluated)}</span>
       </button>

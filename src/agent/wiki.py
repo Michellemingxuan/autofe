@@ -2,10 +2,10 @@
 
     wiki/                          its own git repository, kept by the agent
       raw/                         the user's material - the only folder users touch
-      domains/<domain>/            underwriting, customer_management, fraud, marketing
+      domains/<domain>/            underwriting, credit_risk, fraud, marketing
         index.md                   the domain: overview, links to its subdomains
         <page>.md                  what holds across its subdomains
-        <subdomain>/               one use case - customer_management/cdss_us_sbs
+        <subdomain>/               one use case - credit_risk/cdss_us_sbs
           index.md                 the subdomain: overview, links to its pages and cases
           <page>.md                a subpage - bust_out, collections ...
           cases/
@@ -15,9 +15,9 @@
       experiments/<model>/<page>   reflections on a model's results
       index.json                   the catalog: id, kind, domain, title, summary, links
 
-A page's id is its path without ``.md`` (``domains/customer_management/cdss_us_sbs/
-bust_out``); its ``domain`` is where it is - ``customer_management``, or
-``customer_management/cdss_us_sbs`` for a subdomain's page. Its
+A page's id is its path without ``.md`` (``domains/credit_risk/cdss_us_sbs/
+bust_out``); its ``domain`` is where it is - ``credit_risk``, or
+``credit_risk/cdss_us_sbs`` for a subdomain's page. Its
 frontmatter gives a ``title`` and a one-line ``summary``. A case page is named by
 its case id - the reviewed customer or account (``cases/CR-20931``) - so each case
 has one page and ``[[CR-20931]]`` links it. Its body has three sections: **Key
@@ -57,7 +57,7 @@ from pathlib import Path
 from typing import Any
 
 __all__ = ["WIKI_DIR", "SEED_DIR", "Page", "Access", "pages", "index", "search", "read",
-           "access_for", "chosen_cases", "brief_index", "frontmatter", "ensure_wiki", "git", "CASE_SECTIONS",
+           "access_for", "chosen_cases", "cases_of", "brief_index", "frontmatter", "ensure_wiki", "git", "CASE_SECTIONS",
            "sections", "patterns", "DOMAINS", "WRITE_LOCK"]
 
 WIKI_DIR = Path(__file__).resolve().parents[2] / "wiki"
@@ -65,7 +65,7 @@ SEED_DIR = Path(__file__).parent / "wiki_seed"
 READ_CHARS = 12_000          # a page read at once, at most
 INDEX_LISTED = 60            # pages listed in the brief, at most - search finds the rest
 CASE_SECTIONS = ("Key points", "Findings", "Patterns")    # a case page's, in this order
-DOMAINS = ("underwriting", "customer_management", "fraud", "marketing")   # each has subdomains
+DOMAINS = ("underwriting", "credit_risk", "fraud", "marketing")   # each has subdomains
 WRITE_LOCK = threading.RLock()  # one writer at a time: an ingest, an experiment page
 
 _LINK = re.compile(r"\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]")
@@ -286,9 +286,32 @@ def access_for(cfg: Any, cases: list[str] | None = None, root: Path | None = Non
     return access
 
 
-def chosen_cases(cases: list[str], root: Path | None = None) -> list[Page]:
-    """The case pages of a run's chosen ids - all of one subdomain, each with its
-    patterns; a ValueError says what is wrong."""
+def case_domain(cfg: Any) -> str | None:
+    """The subdomain a use case's runs draw their reviewed cases from:
+    ``agent.wiki.case_domain``, else its home in the wiki (``agent.wiki.domain``);
+    None: no cases."""
+    wiki = getattr(getattr(cfg, "agent", None), "wiki", None)
+    area = (getattr(wiki, "case_domain", None) or getattr(wiki, "domain", None) or "").strip("/")
+    return area or None
+
+
+def in_domain(page_domain: str, area: str | None) -> bool:
+    """Whether a page's area is the domain or subdomain given, or within it."""
+    return area is None or page_domain == area or page_domain.startswith(area + "/")
+
+
+def cases_of(area: str, root: Path | None = None) -> list[Page]:
+    """Every reviewed case of a subdomain that has patterns, by id."""
+    area = area.strip().strip("/")
+    found = [p for p in pages(root or WIKI_DIR).values()
+             if p.kind == "case" and p.case_id and within(p, area) and patterns(p)]
+    return sorted(found, key=lambda p: p.case_id)
+
+
+def chosen_cases(cases: list[str], root: Path | None = None, area: str | None = None) -> list[Page]:
+    """The case pages of a run's chosen ids - all of one subdomain, and within
+    ``area`` (case_domain) when one is set, each with its patterns; a ValueError
+    says what is wrong."""
     by_id = {p.case_id.lower(): p for p in pages(root or WIKI_DIR).values()
              if p.kind == "case" and p.case_id}
     ids = list(dict.fromkeys(c.strip() for c in cases if c and c.strip()))
@@ -296,6 +319,11 @@ def chosen_cases(cases: list[str], root: Path | None = None) -> list[Page]:
     if missing:
         raise ValueError(f"no case page for {', '.join(missing)} in the wiki")
     found = [by_id[c.lower()] for c in ids]
+    outside = [p.case_id for p in found if not in_domain(p.domain, area)]
+    if outside:
+        raise ValueError(f"{', '.join(outside)} {'is' if len(outside) == 1 else 'are'} not of "
+                         f"{area}: this use case draws its runs from that area's cases only "
+                         "(agent.wiki.case_domain)")
     areas = sorted({p.domain for p in found})
     if len(areas) > 1:
         raise ValueError(f"the cases are of several areas ({', '.join(areas)}): choose cases of one")

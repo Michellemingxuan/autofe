@@ -46,6 +46,7 @@ def main(argv: list[str] | None = None) -> None:
     first = (message("linkage", source=args.linkage) if args.linkage
              else message("direction", direction=args.direction) + "\n\n"
              + message("ideas", focus="(two engines, drawn when the round starts)", min_focus=2,
+                             spread="(the spread the answer is checked for, from the round's size)",
                              loaded="(the 20 best earlier ideas, chosen when the run starts)"))
     print(f"# brief (templates/{template_for(session)}.md) - the system instructions\n")
     print(brief)

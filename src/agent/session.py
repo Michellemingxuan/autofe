@@ -94,6 +94,9 @@ class RunParams:
     sources: list[str] | None = None       # source names the agent may use
     ideas_per_round: int | None = None     # ideas asked for at a time
     cases: list[str] | None = None         # wiki case ids of one area: their patterns direct the run
+    # The use case's subdomain (agent.wiki.case_domain): the run is drawn from every
+    # reviewed case of it - resolved to their ids in ``cases``, then kept.
+    case_area: str | None = None
     # The screen's main metrics, each with the gain it must clear (an error's gain
     # is its fall); None: agent.screen_metrics, else the model family's (ugboost: the
     # aida ones), else Gini and capture by the two above.
@@ -142,11 +145,17 @@ class RunParams:
         cap = self.max_complexity or agent.max_complexity or "complex"
         if cap not in COMPLEXITY:
             raise ValueError(f"max_complexity must be one of {list(COMPLEXITY)}, got {cap!r}")
-        cases = None
-        if self.cases:
+        cases, case_area = None, None
+        if self.case_area or self.cases:
             from agent import wiki
 
-            cases = [p.case_id for p in wiki.chosen_cases(self.cases)]
+            if not wiki.case_domain(ws.cfg):
+                raise ValueError("no subdomain to draw reviewed cases from: set agent.wiki.domain "
+                                 "or agent.wiki.case_domain")
+            ids, case_area = self.cases, self.case_area
+            if case_area and not ids:       # once resolved, its ids stay (a reopened run)
+                case_area, ids = area_cases(ws, case_area)
+            cases = [p.case_id for p in wiki.chosen_cases(ids, area=wiki.case_domain(ws.cfg))]
         return RunParams(
             K=int(self.K or agent.max_intents), model=self.model or agent.llm.model,
             # A data-request run's output is BigQuery SQL; its local checks still
@@ -158,9 +167,25 @@ class RunParams:
             levels=[lv for lv in LEVELS if lv in levels],
             sources=[s for s in sources if s in known],
             ideas_per_round=max(3, int(self.ideas_per_round or agent.ideas_per_round)),
-            cases=cases, screen_metrics={k: float(v) for k, v in chosen.items()},
+            cases=cases, case_area=case_area, screen_metrics={k: float(v) for k, v in chosen.items()},
             max_complexity=cap)
 
+
+
+def area_cases(ws: Workspace, area: str) -> tuple[str, list[str]]:
+    """The subdomain a run is drawn from whole, and the ids of its reviewed cases; a
+    ValueError when it is not the use case's (agent.wiki.case_domain) or has no case."""
+    from agent import wiki
+
+    area = area.strip().strip("/")
+    allowed = wiki.case_domain(ws.cfg)
+    if area != allowed:
+        raise ValueError(f"{area} is not {allowed or 'set'}: this use case draws its runs from "
+                         "the cases of agent.wiki.case_domain only")
+    ids = [p.case_id for p in wiki.cases_of(area)]
+    if not ids:
+        raise ValueError(f"no reviewed case with patterns in {area}")
+    return area, ids
 
 
 def metric_label(ws: Workspace, name: str) -> str:
@@ -265,7 +290,7 @@ class Session:
             try:
                 wiki.chosen_cases(params.cases)
             except (ValueError, OSError):
-                params.cases = None
+                params.cases = params.case_area = None
         session = cls(ws, started.get("direction", ""), run_id=run_id, params=params,
                       explore=bool(started.get("explore")),
                       kind=kind, source=started.get("source"), **kwargs)
@@ -333,6 +358,7 @@ class Session:
         self.round_spent = False
         self.round_results = 0                # results when this round began
         self.failed_streak = 0                # feature scripts failed in a row (agent.tools.screen)
+        self.probed = False                   # a run_probe ran: the first screen may go
 
     @property
     def local_engine(self) -> str:
@@ -447,8 +473,11 @@ class Session:
                           "min_gini_gain": p.min_gini_gain,
                           "min_capture_gain": p.min_capture_gain,
                           "levels": p.levels, "sources": p.sources, "cases": p.cases,
+                          "case_area": p.case_area,
                           "screen_metrics": p.screen_metrics,
-                          "max_complexity": p.max_complexity},
+                          "max_complexity": p.max_complexity,
+                          # the mode it ran in (agent.modes): screened, or verified by running
+                          "mode": self.ws.mode.name},
                   sources=[s.summary() for n, s in self.ws.sources().items()
                            if n in p.sources])
 

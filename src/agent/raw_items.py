@@ -4,11 +4,11 @@ belongs.
     ---
     source: fraud operations review, Q3        (optional: who or what it comes from)
     ---
-    ## KB [customer_management/cdss_us_sbs]
+    ## KB [credit_risk/cdss_us_sbs]
     - knowledge points, one per bullet
-    ## KB [fraud, customer_management/cdss_us_sbs]
+    ## KB [fraud, credit_risk/cdss_us_sbs]
     - a point that bears on both
-    ## Case CR-30412 [customer_management/cdss_us_sbs]
+    ## Case CR-30412 [credit_risk/cdss_us_sbs]
     the case review: what happened, the facts, the patterns
 
 An item is a ``## KB`` or a ``## Case <id>`` heading and what follows it; its tags

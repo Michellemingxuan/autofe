@@ -390,6 +390,48 @@ def build(spark, sources, base):
     assert "accuracy_gain_test" in variants[f"loi__{col_a}"] and "accuracy_test" not in variants["base"]
     assert row["metric_gain"]["accuracy"] is not None and "accuracy_deviation" in row["metric_gain"]
     assert evaluation.events[-1]["event"] == "eval_done"
+    # Segmentation: every model's score on each test row is kept; features are cut by a
+    # column, each by its latest evaluation that kept its scores.
+    from agent.segments import segment_columns, segment_features, segments
+
+    assert (evaluation.folder / "predictions.parquet").exists()
+    columns = {c["name"]: c for c in segment_columns(workspace)}
+    assert columns["utilization"]["kind"] == "numeric" and len(columns["utilization"]["quartiles"]) == 5
+    features = {f["name"]: f for f in segment_features(workspace)}
+    assert {col_a, "both"} <= set(features) and features[col_a]["eval_id"] == evaluation.eval_id
+    pick = features[col_a]["id"]
+    def util(lo=None, hi=None):
+        return {"column": "utilization", "lo": lo, "hi": hi}
+
+    cut = segments(workspace, [pick, features["both"]["id"]], [
+        {"label": "< 0.3", "conditions": [util(hi=0.3)]},
+        {"label": "0.3 – 0.6", "conditions": [util(0.3, 0.6)]},
+        {"label": "≥ 0.6", "conditions": [util(lo=0.6)]}])
+    assert [r["label"] for r in cut["segments"]] == ["All of test", "< 0.3", "0.3 – 0.6", "≥ 0.6"]
+    assert sum(r["n"] for r in cut["segments"][1:]) == cut["segments"][0]["n"]
+    whole = cut["segments"][0]
+    assert whole["base"]["adj_gini"] is not None and set(whole["features"]) == set(cut["picks"])
+    assert whole["features"][pick]["adj_gini"]["gain"] == \
+        pytest.approx(variants[f"loi__{col_a}"]["gini_gain_test"], abs=1e-6)
+    # The Metrics page's metrics: Gini, capture at each share, accuracy and the rest.
+    names = [m["name"] for m in cut["metrics"]]
+    assert names[0] == "adj_gini" and "capture@0.05" in names and "accuracy" in names
+    assert "accuracy_deviation" in names
+    # A tree: one segment split again by another column, the other left whole - and
+    # rows no segment holds a row of their own.
+    tree = segments(workspace, [pick], [
+        {"label": "util < 0.5 · delinq 0", "conditions": [util(hi=0.5), {"column": "num_delinq_12m", "eq": 0}]},
+        {"label": "util < 0.5 · delinq other",
+         "conditions": [util(hi=0.5), {"column": "num_delinq_12m", "not_in": [0]}]},
+        {"label": "util ≥ 0.6", "conditions": [util(lo=0.6)]}])
+    labels = [r["label"] for r in tree["segments"]]
+    assert labels[:4] == ["All of test", "util < 0.5 · delinq 0", "util < 0.5 · delinq other", "util ≥ 0.6"]
+    assert labels[4] == "Not in any segment"                           # 0.5 - 0.6 is in none
+    assert sum(r["n"] for r in tree["segments"][1:5]) == tree["segments"][0]["n"]
+    with pytest.raises(ValueError, match="no column"):
+        segments(workspace, [pick], [{"label": "x", "conditions": [{"column": "not_a_column", "eq": 1}]}])
+    with pytest.raises(ValueError, match="pick at least one"):
+        segments(workspace, [], [{"label": "x", "conditions": [util(hi=0.5)]}])
 
     # A combination by itself: its members get no model alone, and no row says
     # they were "not trained".
@@ -1766,10 +1808,14 @@ def test_each_stage_reads_its_own_brief_and_only_what_this_run_can_need(workspac
     ideas, propose = compose(session, "ideas"), compose(session, "propose")
     # The ideas stage: engines, lenses, the ideas skill - no code contract.
     assert "| `mechanism` |" in ideas and "## An idea is a hypothesis" in ideas
-    assert "## The contract" not in ideas and "## Scale - the screen is a sample" not in ideas
+    assert "## Writing the code" not in ideas and "### The contract" not in ideas
     assert "## Levels" in ideas                               # what L1 / L2 mean
     # The proposals: the code contract, scale, evaluation - not the engine table.
-    assert "## The contract" in propose and "## Skill: evaluate" in propose
+    # Everything about the script in one part of the feature skill.
+    code = propose.split("## Writing the code", 1)[1].split("\n## ", 1)[0]
+    assert all(part in code for part in ("### The contract", "### pandas slips", "### No loops",
+                                         "### Scale - the screen is a sample", "### Examples"))
+    assert "## Skill: evaluate" in propose
     assert "| `mechanism` |" not in propose and "## Then, per feature" in propose
     assert "## Data size" in propose and "## Data size" not in ideas
     # L3 is off: its section is in neither. Linkage: in the proposals only, and only
@@ -1962,6 +2008,20 @@ def test_inference_scores_the_target_cases_with_base_and_the_variant(no_history)
     assert len(detail["timelines"]) == 24 and detail["status"] == "done"
     assert set(detail["timelines"]["900000"][0]["scores"]) == {"base", "loi__pay_to_spend_90d"}
     assert list_inferences(workspace)[0]["status"] == "done"
+    # Segmentation reports the target cases too, from the inference: with no outcome in
+    # their rows, the share of cases each model flags at its own top-share cutoff.
+    from agent.segments import segments
+
+    cut = segments(workspace, [f"{evaluation.eval_id}:loi__pay_to_spend_90d"],
+                   [{"label": "low", "conditions": [{"column": "utilization", "hi": 0.5}]}])
+    cases = cut["segments"][-1]
+    assert cases["label"] == "Target cases" and cases["cases"] and not cases["labelled"]
+    assert cases["n"] == 24 and cases["base"]["adj_gini"] is None
+    flagged = cases["base"]["capture@0.05"]
+    last = scores.sort_values(["_case", "_t"]).groupby("_case").tail(1)
+    assert flagged == pytest.approx((last["score__base"] >= result["cutoffs"]["base"]).mean())
+    gain = cases["features"][f"{evaluation.eval_id}:loi__pay_to_spend_90d"]["capture@0.05"]["gain"]
+    assert gain >= 0                                                    # the feature flags more of them
 
     # An evaluation from before cutoffs were kept: test is scored again to set them.
     done = next(e for e in evaluation.events if e["event"] == "eval_done")
@@ -2214,12 +2274,14 @@ def test_a_failed_script_shows_its_error_head_and_the_fix_for_a_known_mistake(no
     assert "KeyError" in huge["reason"]
     assert "characters) …" in huge["reason"] and len(huge["reason"]) < 800
     assert ".reindex" in huge.get("fix", ""), huge["reason"]
-    # A boolean mask where groupby wants a column: the fix says how to count.
+    # A boolean mask where groupby wants a column: refused before it runs, the way
+    # to count in the reply.
+    spent = session.attempts
     mask = screen_feature(session, "high_util_count", "d", "L1", (
         'def build(spark, sources, base):\n'
         '    n = base.groupby("id")[base["utilization"] > 0.9].sum()\n'
         '    return base[["id"]].assign(high_util_count=base["id"].map(n))\n'))
-    assert "assign(hit=mask)" in mask["fix"]
+    assert not mask["ok"] and "assign(hit=mask)" in mask["error"] and session.attempts == spent
     # A flag no row reaches: constant - and the reply says what the column holds.
     session.failed_streak = 0                     # as after the probe the gate asks for
     never = screen_feature(session, "over_limit_5x", "d", "L1", (
@@ -2227,13 +2289,14 @@ def test_a_failed_script_shows_its_error_head_and_the_fix_for_a_known_mistake(no
         '    return base[["id"]].assign(over_limit_5x=(base["utilization"] > 5).astype(float))\n'))
     assert never.get("reason", "").startswith("every screen row has the same value"), never
     assert set(never["inputs"]) == {"base.utilization"} and " to " in never["inputs"]["base.utilization"]
-    # Not a failure: the sample may just hold no such row. Kept for an evaluation,
-    # not verified, not counted toward the target.
+    # The constant check: not verified, not in the pool, and on the board as a check.
     from agent.evaluate import feature_pool
+    from agent.process_log import outcome_of_feature
 
-    assert "Kept as unmeasured" in never["reason"] and not never["verified"]
-    kept = [f for f in feature_pool(no_history) if f["name"] == "over_limit_5x"]
-    assert len(kept) == 1 and kept[0]["unmeasured"] and session.results() == 0
+    assert "the constant check" in never["reason"] and not never["verified"]
+    assert never["checks"]["constant"] is True and session.results() == 0
+    assert not [f for f in feature_pool(no_history) if f["name"] == "over_limit_5x"]
+    assert outcome_of_feature(session.ledger[-1]) == "constant"
 
 
 def test_an_aggregate_summarises_a_source_before_it_is_joined(no_history):
@@ -2513,6 +2576,149 @@ def test_discovery_builds_from_a_cut_of_the_screen_customers_but_proposes_from_t
     assert _session(workspace, "x", params=RunParams(K=1)).build_paths()["spends"] == full
 
 
+def test_a_column_no_frame_has_is_refused_before_the_script_runs(no_history):
+    from agent.execution import check_columns
+    from agent.tools.screen import known_columns, screen_feature
+
+    known = {"id", "as_of", "event_dt", "amount", "p"}
+    said = check_columns('def build(spark, sources, base):\n    s = sources["p"]\n'
+                         '    return s.sort_values(["<id>", "event_dt"])\n', known, "The id column is 'id'.")
+    assert "'<id>'" in said and "line 3" in said and "Did you mean 'id'?" in said and "The id column is 'id'." in said
+    # What the script makes is fine: an assignment, a keyword, a rename, a merge's suffix.
+    for fine in ['def build(spark, sources, base):\n    s = sources["p"]\n    s["flag"] = s["amount"] > 0\n'
+                 '    return s.groupby("id")["flag"].mean()\n',
+                 'def build(spark, sources, base):\n    g = sources["p"].groupby("id", as_index=False)'
+                 '.agg(total=("amount", "sum"))\n    return g[["id", "total"]]\n',
+                 'def build(spark, sources, base):\n    m = base.merge(sources["p"], on="id", suffixes=("", "_pay"))\n'
+                 '    return m["amount_pay"]\n',
+                 'def build(spark, sources, base):\n    t = sources["p"].pivot_table(index="id", columns="kind")\n'
+                 '    return t["CASH"]\n']:
+        assert check_columns(fine, known | {"p"}) is None, fine
+    # In a run: the model rows', the sources' and the aggregates' columns - refused
+    # with nothing spent.
+    session = _session(no_history, "payments vs spend", approver=AutoApprover(),
+                       params=RunParams(K=1, levels=["L2"]))
+    assert propose_linkage(session, "payments", LINK, "event_dt")["ok"]
+    columns = known_columns(session)
+    assert {"id", "payments", "amount"} <= columns and no_history.target not in columns
+    out = screen_feature(session, "x_feat", "d", "L2",
+                         'def build(spark, sources, base):\n    p = sources["payments"]\n'
+                         '    return p.groupby("id")["paid_amount_total"].sum().reset_index()\n')
+    assert not out["ok"] and "'paid_amount_total'" in out["error"] and "Nothing was spent" in out["error"]
+    assert session.attempts == 0
+
+
+def test_the_first_script_of_a_run_waits_for_a_look_at_the_frames(no_history):
+    import asyncio
+
+    from agent.tools import for_agent
+    from agent.tools.explore import run_probe
+
+    session = _session(no_history, "payments vs spend", params=RunParams(K=1, levels=["L1"]))
+    tools = {t.name: t for t in for_agent(session)}
+    code = ('def build(spark, sources, base):\n'
+            '    return base[["id"]].assign(util_x2=base["utilization"] * 2)\n')
+    args = json.dumps({"name": "util_x2", "description": "d", "level": "L1", "code": code})
+    first = json.loads(asyncio.run(tools["screen_feature"].on_invoke_tool(None, args)))
+    assert not first["ok"] and "look before the first attempt" in first["error"]
+    assert session.attempts == 0 and not session.ledger
+    from agent.process_log import outcome_of_refusal
+
+    assert outcome_of_refusal(first["error"]) == "probe_gate"
+    run_probe(session, "print(base.columns.tolist())")
+    after = json.loads(asyncio.run(tools["screen_feature"].on_invoke_tool(None, args)))
+    assert "look before" not in str(after.get("error", "")) and session.ledger
+
+
+def test_a_reasoning_model_is_asked_for_low_effort_and_another_for_nothing():
+    from agent.llm import is_reasoning, model_settings
+    from validation.config import AgentConfig, LLMConfig
+
+    assert is_reasoning("gpt-5") and is_reasoning("gpt-5-mini") and is_reasoning("azure/gpt-5.1")
+    assert is_reasoning("o3-mini") and not is_reasoning("gpt-4.1") and not is_reasoning("gpt-4o")
+    fast = model_settings(LLMConfig(model="gpt-5"))
+    assert fast.reasoning.effort == "low" and fast.verbosity is None
+    assert model_settings(LLMConfig(model="gpt-5", reasoning_effort="minimal", verbosity="low")).verbosity == "low"
+    assert model_settings(LLMConfig(model="o3", verbosity="low")).verbosity is None   # o-series: none
+    plain = model_settings(LLMConfig(model="gpt-4.1", reasoning_effort="high"), parallel_tool_calls=False)
+    assert plain.reasoning is None and plain.parallel_tool_calls is False
+    # A run's own model decides: gpt-5 picked for a run whose config names gpt-4.1.
+    assert model_settings(LLMConfig(model="gpt-4.1"), "gpt-5").reasoning.effort == "low"
+    with pytest.raises(ValueError, match="reasoning_effort"):
+        AgentConfig(llm={"reasoning_effort": "max"})
+    # A minute's thinking is not a stall: a reasoning model's calls get longer - unless set.
+    from agent.llm import REASONING_TIMEOUTS, timeouts
+
+    assert timeouts(LLMConfig(model="gpt-5")) == REASONING_TIMEOUTS
+    assert timeouts(LLMConfig(model="gpt-5", stall_retry_s=60.0)) == (180.0, 60.0)
+    assert timeouts(LLMConfig(model="gpt-4.1")) == (180.0, 40.0)
+
+
+def test_the_ideas_message_says_the_spread_it_is_checked_for(no_history):
+    from agent.agent import _focus
+
+    session = _session(no_history, "payments vs spend", params=RunParams(K=5))
+    said = _focus(session)["spread"]
+    assert "at least 3 different engines" in said and "at least one from another engine" in said
+    assert "different lenses" in said
+
+
+def test_pandas_calls_that_cannot_work_are_refused_before_they_run(no_history):
+    from agent.execution import check_pandas
+
+    masked = """
+def build(spark, sources, base):
+    s = sources["spends"]
+    big = s["amount"] > 100
+    n = s.groupby("id")[big].sum()
+    out = base[["id"]].copy()
+    out["{name}"] = out["id"].map(n)
+    return out
+"""
+    session = _session(no_history, "spend", params=RunParams(K=2, min_gini_gain=-1.0))
+    assert propose_linkage(session, "spends", LINK, "event_dt")["ok"]
+    refused = screen_feature(session, "big_n", "d", "L2", masked.format(name="big_n"))
+    assert not refused["ok"] and "boolean mask after groupby" in refused["error"]
+    assert "line 5" in refused["error"] and "assign(hit=mask)" in refused["error"]
+    assert session.attempts == 0                                    # nothing spent
+    # Each one the attempts log kept showing:
+    assert "boolean mask" in check_pandas("x = s.groupby('id')[(s.a > 1) & (s.b < 2)].sum()")
+    assert "boolean mask" in check_pandas("x = s.groupby('id')[s.a.isin([1])].any()")
+    assert "date offset" in check_pandas("m['d'] = m['as_of'] - pd.offsets.MonthEnd(m['lag'] + 1)")
+    assert "periods to int" in check_pandas(
+        "m['k'] = (m['as_of'].dt.to_period('M') - m['e'].dt.to_period('M')).astype(int)")
+    assert "groupby().apply()" in check_pandas(
+        "b['r'] = b.groupby('c')['u'].apply(lambda x: x.shift(1).rolling(6).mean())")
+    assert "months or years" in check_pandas("w = pd.Timedelta(3, 'M')")
+    assert "does not define build" in check_pandas("x = raw.groupby('id').sum()", "feature")
+    # ... and what works is left alone.
+    assert check_pandas("x = s.assign(hit=s.a > 1).groupby('id')['hit'].sum()") is None
+    assert check_pandas("x = s.groupby('id')[['a', 'b']].sum()") is None
+    assert check_pandas("b['r'] = b.groupby('c', group_keys=False)['u'].apply(f)") is None
+    assert check_pandas("b['r'] = b.groupby('c')['u'].transform('mean')") is None
+    assert check_pandas("d = m['as_of'] - pd.offsets.MonthEnd(1)") is None
+    assert check_pandas("w = pd.Timedelta(days=90)") is None
+
+
+def test_an_error_gets_its_fix_and_keeps_its_type_and_line():
+    from agent.execution import brief_error, pitfall
+
+    assert "one frame first" in pitfall("ValueError: Can only compare identically-labeled Series objects")
+    assert "transform" in pitfall("ValueError: cannot reindex on an axis with duplicate labels")
+    assert "astype(str)" in pitfall("ValueError: You are trying to merge on int64 and object "
+                                    "columns for key 'customer_id'. If you wish to proceed")
+    assert "no column `underpay`" in pitfall("KeyError: 'Column not found: underpay'")
+    assert "Merge on the key columns" in pitfall(
+        "KeyError: \"[('105941_20240101_B', Timestamp('2023-07-31 00:00:00'))] not in index\"")
+    # A deep stack cut to its end still reads as a traceback: the script's line, the error.
+    tail = ("Traceback (most recent call last):\n  …\n"
+            '  File "/run/code/c014.py", line 12, in build\n    x = s.loc[keys]\n'
+            '  File "/site-packages/pandas/core/indexing.py", line 1, in f\n    pass\n'
+            "KeyError: \"[('a', Timestamp('2023-07-31'))] not in index\"\n")
+    brief = brief_error(tail)
+    assert brief.startswith("line 12: x = s.loc[keys]") and "KeyError" in brief
+
+
 def test_a_loop_over_rows_is_refused_before_it_runs(no_history):
     from agent.execution import check_loops
 
@@ -2767,11 +2973,11 @@ def _wiki(root):
         (root / path).parent.mkdir(parents=True, exist_ok=True)
         (root / path).write_text(f"---\ntitle: {title}\nsummary: {summary}\n---\n# {title}\n\n{body}\n")
 
-    page("domains/customer_management/cards/index.md", "Credit and risk", "Why customers stop paying.",
+    page("domains/credit_risk/cards/index.md", "Credit and risk", "Why customers stop paying.",
          "See [[bust_out]] and [[fraud]] and [[nowhere]].")
-    page("domains/customer_management/cards/bust_out.md", "Credit bust-out", "Draw the line, then leave.",
+    page("domains/credit_risk/cards/bust_out.md", "Credit bust-out", "Draw the line, then leave.",
          "Spend bursts after a line increase.")
-    page("domains/customer_management/cards/cases/one.md", "Burst after a line increase", "A case.",
+    page("domains/credit_risk/cards/cases/one.md", "Burst after a line increase", "A case.",
          "Spend reached the limit after the line increase.")
     page("domains/fraud/index.md", "Fraud", "Who takes what is not theirs.", "Account takeover.")
     page("domains/fraud/takeover/cases/summary.md", "What fraud cases teach", "Patterns.", "Takeover then spend.")
@@ -2785,24 +2991,24 @@ def test_the_wiki_opens_the_home_domain_and_only_the_summary_of_other_domains_ca
     from agent.wiki import Access, brief_index, index, read, search
 
     _wiki(tmp_path)
-    home = Access(home="customer_management/cards", model="this_model")
-    assert read("domains/customer_management/cards/cases/one", home, tmp_path)["ok"]
+    home = Access(home="credit_risk/cards", model="this_model")
+    assert read("domains/credit_risk/cards/cases/one", home, tmp_path)["ok"]
     closed = read("domains/fraud/takeover/cases/takeover", home, tmp_path)
     assert not closed["ok"] and "domains/fraud/takeover/cases/summary" in closed["error"]
     assert read("domains/fraud/takeover/cases/summary", home, tmp_path)["ok"]
-    assert read("domains/fraud/takeover/cases/takeover", Access("customer_management/cards", "m", "open"), tmp_path)["ok"]
+    assert read("domains/fraud/takeover/cases/takeover", Access("credit_risk/cards", "m", "open"), tmp_path)["ok"]
     assert not read("experiments/other_model/notes", home, tmp_path)["ok"]
     # Search ranks what the model may read, by its words; raw files are not pages.
     found = search("spend line increase", home, root=tmp_path)["results"]
     pages = [r["page"] for r in found]
-    assert pages[0] in ("domains/customer_management/cards/cases/one", "domains/customer_management/cards/bust_out")
+    assert pages[0] in ("domains/credit_risk/cards/cases/one", "domains/credit_risk/cards/bust_out")
     assert "domains/fraud/takeover/cases/takeover" not in pages and not any("raw" in p for p in pages)
     assert "experiments/other_model/notes" not in pages
     assert [r["page"] for r in search("takeover", home, kind="cases_summary", root=tmp_path)["results"]] \
         == ["domains/fraud/takeover/cases/summary"]
     # A page's links resolve by id, by a domain's name or by a unique page name.
-    links = read("customer_management/cards", home, tmp_path)["links"]
-    assert [l["page"] for l in links] == ["domains/customer_management/cards/bust_out", "domains/fraud/index", None]
+    links = read("credit_risk/cards", home, tmp_path)["links"]
+    assert [l["page"] for l in links] == ["domains/credit_risk/cards/bust_out", "domains/fraud/index", None]
     assert "domains/fraud/takeover/cases/takeover" not in brief_index(home, tmp_path)
     assert {e["id"] for e in index(tmp_path)} >= {"domains/fraud/takeover/cases/takeover"}
     assert (tmp_path / "index.json").exists()
@@ -2830,12 +3036,12 @@ def test_a_short_link_prefers_the_page_of_its_own_domain(tmp_path):
 
     _wiki(tmp_path)
     (tmp_path / "domains/fraud/bust_out.md").write_text("# Fraud's bust-out\n\nSee [[bust_out]].")
-    (tmp_path / "domains/fraud/index.md").write_text("# Fraud\n\n[[bust_out]] [[one]] [[customer_management/cards/bust_out]]")
-    links = read("fraud", Access("customer_management/cards"), tmp_path)["links"]
-    assert [l["page"] for l in links] == ["domains/fraud/bust_out", "domains/customer_management/cards/cases/one",
-                                          "domains/customer_management/cards/bust_out"]
-    home = read("customer_management/cards", Access("customer_management/cards"), tmp_path)["links"]
-    assert home[0]["page"] == "domains/customer_management/cards/bust_out"
+    (tmp_path / "domains/fraud/index.md").write_text("# Fraud\n\n[[bust_out]] [[one]] [[credit_risk/cards/bust_out]]")
+    links = read("fraud", Access("credit_risk/cards"), tmp_path)["links"]
+    assert [l["page"] for l in links] == ["domains/fraud/bust_out", "domains/credit_risk/cards/cases/one",
+                                          "domains/credit_risk/cards/bust_out"]
+    home = read("credit_risk/cards", Access("credit_risk/cards"), tmp_path)["links"]
+    assert home[0]["page"] == "domains/credit_risk/cards/bust_out"
 
 
 def test_the_wiki_is_its_own_repository_made_from_the_seed_with_the_engines(tmp_path):
@@ -2845,7 +3051,7 @@ def test_the_wiki_is_its_own_repository_made_from_the_seed_with_the_engines(tmp_
     ensure_wiki(tmp_path)
     assert "Seed the wiki" in git(tmp_path, "log", "--format=%s")
     assert (tmp_path / "cognitive" / "mechanism.md").read_text() == (SEED_DIR / "cognitive" / "mechanism.md").read_text()
-    assert (tmp_path / "domains/customer_management/cards/index.md").exists()          # pages already there kept
+    assert (tmp_path / "domains/credit_risk/cards/index.md").exists()          # pages already there kept
     (tmp_path / "cognitive" / "mechanism.md").write_text("an older engine")
     git(tmp_path, "commit", "-qam", "an older engine")
     ensure_wiki(tmp_path)                                                # the engines follow the code
@@ -2865,7 +3071,7 @@ def test_the_keeper_adds_changes_and_deletes_parts_of_pages(tmp_path):
     _wiki(tmp_path)
     ensure_wiki(tmp_path)
     k = Keeper(tmp_path, "x.md")
-    page = "domains/customer_management/cards/bust_out"
+    page = "domains/credit_risk/cards/bust_out"
     # A bullet is a knowledge point: added as one, with an id, and not twice.
     assert "add_point" in add_to_page(k, page, "* Cash advances repeated.", after="Spend bursts after a line increase.")["error"]
     added = add_point(k, page, "Cash advances repeated, week after week.", section="Signs")
@@ -2885,20 +3091,20 @@ def test_the_keeper_adds_changes_and_deletes_parts_of_pages(tmp_path):
     assert "made from the subdomain's cases" in add_to_page(k, "domains/fraud/takeover/cases/summary", "x")["error"]
     assert "not a domain page" in create_page(k, "cognitive/new", "t", "s", "# t")["error"]
     # A case page is named by its case id - searchable, and linked by it.
-    assert "named by its case id" in create_page(k, "domains/customer_management/cards/cases/two cases", "Two", "s", "# Two")["error"]
+    assert "named by its case id" in create_page(k, "domains/credit_risk/cards/cases/two cases", "Two", "s", "# Two")["error"]
     # It has its key points, findings and patterns - the patterns as named bullets.
-    no_sections = create_page(k, "domains/customer_management/cards/cases/C-2231", "Two", "A case.", "# Two\n\nCash daily.")
+    no_sections = create_page(k, "domains/credit_risk/cards/cases/C-2231", "Two", "A case.", "# Two\n\nCash daily.")
     assert "three sections" in no_sections["error"] and "## Key points" in no_sections["error"]
     prose = _case("Two", "x").replace("* **x** - how it shows in the domain.", "Cash daily.")
-    assert "as bullets" in create_page(k, "domains/customer_management/cards/cases/C-2231", "Two", "A case.", prose)["error"]
-    assert create_page(k, "domains/customer_management/cards/cases/C-2231", "Two", "A case.", _case("Two", "Cash every day"))["ok"]
-    assert "three sections" in delete_from_page(k, "domains/customer_management/cards/cases/C-2231", "## Findings\n")["error"]
-    assert pages(tmp_path)["domains/customer_management/cards/cases/C-2231"].case_id == "C-2231"
-    assert search("C-2231", Access("customer_management/cards"), root=tmp_path)["results"][0]["page"] == "domains/customer_management/cards/cases/C-2231"
-    assert read("C-2231", Access("customer_management/cards"), tmp_path)["case_id"] == "C-2231"
+    assert "as bullets" in create_page(k, "domains/credit_risk/cards/cases/C-2231", "Two", "A case.", prose)["error"]
+    assert create_page(k, "domains/credit_risk/cards/cases/C-2231", "Two", "A case.", _case("Two", "Cash every day"))["ok"]
+    assert "three sections" in delete_from_page(k, "domains/credit_risk/cards/cases/C-2231", "## Findings\n")["error"]
+    assert pages(tmp_path)["domains/credit_risk/cards/cases/C-2231"].case_id == "C-2231"
+    assert search("C-2231", Access("credit_risk/cards"), root=tmp_path)["results"][0]["page"] == "domains/credit_risk/cards/cases/C-2231"
+    assert read("C-2231", Access("credit_risk/cards"), tmp_path)["case_id"] == "C-2231"
     gone = delete_page(k, page, "folded into another page")
-    assert gone["ok"] and gone["linked_from"] == ["domains/customer_management/cards/index"]
-    assert "indexes pages" in delete_page(k, "domains/customer_management/cards/index", "x")["error"]
+    assert gone["ok"] and gone["linked_from"] == ["domains/credit_risk/cards/index"]
+    assert "indexes pages" in delete_page(k, "domains/credit_risk/cards/index", "x")["error"]
     assert [e["op"] for e in k.edits] == ["point_added", "added", "changed", "deleted", "created", "removed"]
 
 
@@ -2911,7 +3117,7 @@ def test_a_long_page_is_split_by_moving_its_points_with_their_ids_and_counts(tmp
     _wiki(tmp_path)
     ensure_wiki(tmp_path)
     k = Keeper(tmp_path, "x.md")
-    page = "domains/customer_management/cards/bust_out"
+    page = "domains/credit_risk/cards/bust_out"
     texts = ["Cash advances repeated, week after week.", "Payments from a new bank account.",
              "Spend moves to resellable merchants."]
     ids = [add_point(k, page, t, section="Signs")["point"] for t in texts]
@@ -2919,9 +3125,9 @@ def test_a_long_page_is_split_by_moving_its_points_with_their_ids_and_counts(tmp
     # Past the limit, a read and an add say the page is long - and how to split it.
     monkeypatch.setattr(kb, "LONG_POINTS", 2)
     assert "is long (3 points" in wiki_read(k, page)["long"] and "move_points" in wiki_read(k, page)["long"]
-    assert "long" not in wiki_read(k, "domains/customer_management/cards/index")
+    assert "long" not in wiki_read(k, "domains/credit_risk/cards/index")
     # Split: a subpage, and the points moved to it as they are - ids, texts, counts.
-    sub = "domains/customer_management/cards/cash_signals"
+    sub = "domains/credit_risk/cards/cash_signals"
     assert create_page(k, sub, "Cash signals", "Cash drawn and moved before a bust-out.",
                        "# Cash signals\n\nHow the cash moves.")["ok"]
     moved = move_points(k, ids[:2], sub, section="Signs")
@@ -2932,7 +3138,7 @@ def test_a_long_page_is_split_by_moving_its_points_with_their_ids_and_counts(tmp
     assert ids[0] not in (tmp_path / f"{page}.md").read_text()
     assert [e["op"] for e in k.edits[-2:]] == ["points_moved", "points_moved"]
     # Not onto an index, not where it is already, not beside a point that says it.
-    assert "index" in move_points(k, [ids[2]], "domains/customer_management/cards/index")["error"]
+    assert "index" in move_points(k, [ids[2]], "domains/credit_risk/cards/index")["error"]
     assert f"on {sub} already" in move_points(k, [ids[0]], sub)["error"]
     other = "domains/fraud/takeover/signals"
     assert create_page(k, other, "Takeover signals", "s", "# Takeover signals\n\n## Signs\n\n"
@@ -2960,10 +3166,10 @@ def test_each_raw_file_is_one_commit_and_the_keeper_restores_and_reverts_from_hi
 
     def first(keeper, prompt):
         prompts.append(prompt)
-        create_page(keeper, "domains/customer_management/cards/cash_extraction", "Cash extraction",
+        create_page(keeper, "domains/credit_risk/cards/cash_extraction", "Cash extraction",
                            "Cash drawn out before a stop.", "# Cash extraction\n\nSee [[bust_out]].")
-        add_to_page(keeper, "domains/customer_management/cards/index", "* [[cash_extraction]] - cash drawn out")
-        create_page(keeper, "domains/customer_management/cards/cases/C77", "Daily cash", "A case.",
+        add_to_page(keeper, "domains/credit_risk/cards/index", "* [[cash_extraction]] - cash drawn out")
+        create_page(keeper, "domains/credit_risk/cards/cases/C77", "Daily cash", "A case.",
                     _case("Daily cash", "Cash every day"))
         finish(keeper, "Add cash extraction and its case")
 
@@ -2972,35 +3178,35 @@ def test_each_raw_file_is_one_commit_and_the_keeper_restores_and_reverts_from_hi
         return CasesSummary(summary="Bursts then a stop.", body="# What the cases teach\n\n* bursts")
 
     done = ingest(None, tmp_path, first, summarise, _NO_TOPICS)
-    assert "domains/customer_management/cards/bust_out" in prompts[0] and "drew cash daily" in prompts[0]
-    assert done[0]["commit"] and summarised == [("customer_management/cards", "(none yet)")]
+    assert "domains/credit_risk/cards/bust_out" in prompts[0] and "drew cash daily" in prompts[0]
+    assert done[0]["commit"] and summarised == [("credit_risk/cards", "(none yet)")]
     assert git(tmp_path, "log", "-1", "--format=%s").strip() == "Add cash extraction and its case"
     assert git(tmp_path, "status", "--porcelain") == "" and pending(tmp_path) == []
-    summary = pages(tmp_path)["domains/customer_management/cards/cases/summary"]
-    assert "C77" not in summary.body and "Drawn from 2 cases of [[customer_management/cards]]." in summary.body
-    assert "created `domains/customer_management/cards/cash_extraction`" in (tmp_path / "log.md").read_text()
+    summary = pages(tmp_path)["domains/credit_risk/cards/cases/summary"]
+    assert "C77" not in summary.body and "Drawn from 2 cases of [[credit_risk/cards]]." in summary.body
+    assert "created `domains/credit_risk/cards/cash_extraction`" in (tmp_path / "log.md").read_text()
     commit = done[0]["commit"]
     # A later file says the earlier one was wrong: the keeper reads the history and undoes it.
     (tmp_path / "raw" / "correction.md").write_text("The cash notes were about another product - drop them.")
 
     def second(keeper, prompt):
-        history = wiki_history(keeper, "domains/customer_management/cards/cash_extraction")["commits"]
+        history = wiki_history(keeper, "domains/credit_risk/cards/cash_extraction")["commits"]
         assert history[0].startswith(commit)
-        assert "Cash extraction" in wiki_diff(keeper, commit, "domains/customer_management/cards/cash_extraction")["diff"]
+        assert "Cash extraction" in wiki_diff(keeper, commit, "domains/credit_risk/cards/cash_extraction")["diff"]
         assert wiki_revert(keeper, commit)["ok"]
         finish(keeper, "Undo the cash notes: another product")
 
     ingest(None, tmp_path, second, summarise, _NO_TOPICS)
     wiki = pages(tmp_path)
-    assert "domains/customer_management/cards/cash_extraction" not in wiki and "domains/customer_management/cards/cases/C77" not in wiki
-    assert "domains/customer_management/cards/cases/summary" in wiki                    # its other case stays
+    assert "domains/credit_risk/cards/cash_extraction" not in wiki and "domains/credit_risk/cards/cases/C77" not in wiki
+    assert "domains/credit_risk/cards/cases/summary" in wiki                    # its other case stays
     assert (tmp_path / "raw" / "dropped.md").exists()                     # raw files are not undone
     # And a page can be put back as of any commit.
     (tmp_path / "raw" / "again.md").write_text("Bring the cash page back.")
-    ingest(None, tmp_path, lambda k, p: (wiki_restore(k, "domains/customer_management/cards/cash_extraction", commit),
+    ingest(None, tmp_path, lambda k, p: (wiki_restore(k, "domains/credit_risk/cards/cash_extraction", commit),
                                          finish(k, "Restore the cash page")), summarise,
            _NO_TOPICS)
-    assert "domains/customer_management/cards/cash_extraction" in pages(tmp_path)
+    assert "domains/credit_risk/cards/cash_extraction" in pages(tmp_path)
     assert len(git(tmp_path, "log", "--format=%h").split()) == 4         # seed + three files
 
 
@@ -3013,16 +3219,16 @@ def test_a_failed_ingest_keeps_no_edits_and_hand_edits_are_committed_as_such(tmp
 
     _wiki(tmp_path)
     ensure_wiki(tmp_path)
-    (tmp_path / "domains/customer_management/cards/bust_out.md").write_text("# Edited by hand\n\nx")
+    (tmp_path / "domains/credit_risk/cards/bust_out.md").write_text("# Edited by hand\n\nx")
 
     def broken(keeper, prompt):
-        create_page(keeper, "domains/customer_management/cards/half", "Half", "s", "# Half")
+        create_page(keeper, "domains/credit_risk/cards/half", "Half", "s", "# Half")
         raise RuntimeError("model down")
 
     done = ingest(None, tmp_path, broken, None, _NO_TOPICS)
     log = git(tmp_path, "log", "--format=%s").splitlines()
     assert log[:2] == ["Could not ingest raw/dropped.md", "Edits by hand outside raw/ - kept as they were made"]
-    assert "model down" in done[0]["error"] and not (tmp_path / "domains/customer_management/cards/half.md").exists()
+    assert "model down" in done[0]["error"] and not (tmp_path / "domains/credit_risk/cards/half.md").exists()
     assert pending(tmp_path) == []                                       # until the file changes
     (tmp_path / "raw" / "dropped.md").write_text("# changed\n\nspend")
     assert ingest(None, tmp_path, lambda k, p: finish(k, "nothing new"), None, _NO_TOPICS)[0]["edits"] == []
@@ -3049,7 +3255,7 @@ def test_a_case_is_on_one_page_and_moves_to_its_domain_with_its_links(tmp_path):
         assert create_page(k, "domains/fraud/takeover/cases/CR-1", "A takeover?", "A case.",
                            _case("A takeover?", "Reset then spend"))["ok"]
         add_to_page(k, "domains/fraud/index", "See [[CR-1]] and [[fraud/takeover/cases/CR-1]].")
-        out["twice"] = create_page(k, "domains/customer_management/cards/cases/cr-1", "B", "A case.", "# B")
+        out["twice"] = create_page(k, "domains/credit_risk/cards/cases/cr-1", "B", "A case.", "# B")
         finish(k, "a fraud case")
 
     ingest(None, tmp_path, first, summarise, _NO_TOPICS)
@@ -3059,17 +3265,17 @@ def test_a_case_is_on_one_page_and_moves_to_its_domain_with_its_links(tmp_path):
     (tmp_path / "raw" / "later.md").write_text("CR-1 was a bust-out.")
 
     def second(k, prompt):
-        out["wrong"] = move_page(k, "domains/fraud/takeover/cases/CR-1", "domains/customer_management/cards/cr_1")
-        out["moved"] = move_page(k, "domains/fraud/takeover/cases/CR-1", "domains/customer_management/cards/cases/CR-1")
+        out["wrong"] = move_page(k, "domains/fraud/takeover/cases/CR-1", "domains/credit_risk/cards/cr_1")
+        out["moved"] = move_page(k, "domains/fraud/takeover/cases/CR-1", "domains/credit_risk/cards/cases/CR-1")
         finish(k, "CR-1 is a bust-out: moved to credit_risk")
 
     seen.clear()
     ingest(None, tmp_path, second, summarise, _NO_TOPICS)
     assert "only a case" in out["wrong"]["error"]
     assert out["moved"]["ok"] and "domains/fraud/index" in out["moved"]["relinked"]
-    assert (tmp_path / "domains/fraud/index.md").read_text().count("[[customer_management/cards/cases/CR-1]]") == 2
-    assert sorted(d for d, _ in seen) == ["customer_management/cards", "fraud/takeover"]       # both domains' cases changed
-    assert "Drawn from 2 cases" in pages(tmp_path)["domains/customer_management/cards/cases/summary"].body
+    assert (tmp_path / "domains/fraud/index.md").read_text().count("[[credit_risk/cards/cases/CR-1]]") == 2
+    assert sorted(d for d, _ in seen) == ["credit_risk/cards", "fraud/takeover"]       # both domains' cases changed
+    assert "Drawn from 2 cases" in pages(tmp_path)["domains/credit_risk/cards/cases/summary"].body
     assert "Drawn from 1 case " in pages(tmp_path)["domains/fraud/takeover/cases/summary"].body   # its takeover
 
 
@@ -3084,39 +3290,48 @@ def test_the_keepers_tools_are_bound_to_one_keeper_for_the_sdk(tmp_path):
     tools = for_keeper(keeper)
     assert [t.name for t in tools] == list(TOOLS)
     read = next(t for t in tools if t.name == "wiki_read")
-    out = json.loads(asyncio.run(read.on_invoke_tool(None, json.dumps({"page": "customer_management/cards"}))))
-    assert out["ok"] and out["page"] == "domains/customer_management/cards/index"
+    out = json.loads(asyncio.run(read.on_invoke_tool(None, json.dumps({"page": "credit_risk/cards"}))))
+    assert out["ok"] and out["page"] == "domains/credit_risk/cards/index"
 
 
-def test_an_exploration_draws_the_patterns_of_the_home_domains_cases_first(no_history, tmp_path,
-                                                                           monkeypatch):
+def test_an_auto_discovery_draws_the_subdomains_cases_by_mode(no_history, tmp_path, monkeypatch):
     from agent import themes, wiki
+    from agent.modes import NO_MODEL
 
     root = tmp_path / "wiki"
-    for pid, pattern in [("customer_management/cards/cases/CR-7", "Minimum pay slide"),
-                         ("fraud/takeover/cases/F-2", "Takeover then spend")]:
+    for pid, pattern in [("credit_risk/cards/cases/CR-7", "Minimum pay slide"),
+                         ("credit_risk/loans/cases/L-1", "Refinance loop")]:
         path = root / "domains" / f"{pid}.md"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f"---\ntitle: A case\nsummary: s\n---\n" + _case("A case", pattern)
-                        + "\n* Unnamed: a second pattern, in plain words.\n")
+        path.write_text("---\ntitle: A case\nsummary: s\n---\n" + _case("A case", pattern) + "\n")
+    (root / "domains/credit_risk/cards/cases/summary.md").write_text(
+        "---\ntitle: What the cases teach\nsummary: s\n---\n# What the cases teach\n\n"
+        "* **Scores lagged spend.** Spikes came without a change in score.\n"
+        "* Concentration went under-read. Spend clustered at one merchant.\n")
     monkeypatch.setattr(wiki, "WIKI_DIR", root)
-    monkeypatch.setattr(no_history.cfg.agent.wiki, "domain", "customer_management/cards")
+    monkeypatch.setattr(no_history.cfg.agent.wiki, "domain", "credit_risk/cards")
+    monkeypatch.setattr(no_history.cfg.agent.wiki, "case_domain", "credit_risk/cards")
     themes.save(no_history, ["payment counts", "minimum pay slide"])
-    # The home domain's patterns, named or by their first words; another domain's cases are closed.
-    pool = themes.pool(no_history)["themes"]
-    assert [t["theme"] for t in pool] == ["Minimum pay slide", "Unnamed: a second pattern, in plain words",
-                                          "payment counts"]                 # a made theme said once
-    assert pool[0]["case"] == "domains/customer_management/cards/cases/CR-7"
+    # With the model: what the cases teach together, then the cases' patterns - and, the
+    # cases being few, the made themes too (the one already there said once).
+    pool = themes.pool(no_history)
+    assert [t["theme"] for t in pool["themes"]] == ["Scores lagged spend", "Concentration went under-read",
+                                                    "Minimum pay slide", "payment counts"]
+    assert pool["themes"][0]["page"] == "domains/credit_risk/cards/cases/summary"
+    assert pool["examples"] == ["payment counts", "minimum pay slide"]     # the form's examples
     session = _session(no_history, themes.OPEN, explore=True, params=RunParams(K=2, levels=["L1"]))
-    first = themes.draw_theme(session)
-    assert first["case"] == "domains/customer_management/cards/cases/CR-7" and "wiki_read" in first["next"]
-    assert first["pattern"] in {t["pattern"] for t in pool if t.get("case")}   # either, at random
-    assert session.events[-1]["case"] == first["case"]
-    session.round = 1
-    assert themes.draw_theme(session)["case"]                               # a case's pattern again
-    session.round = 2
-    third = themes.draw_theme(session)
-    assert third["theme"] == "payment counts" and "case" not in third
+    drawn = [themes.draw_theme(session)]
+    for r in (1, 2):
+        session.round = r
+        drawn.append(themes.draw_theme(session))
+    assert all(d.get("case") or d.get("page") for d in drawn)            # the wiki's before a made one
+    assert any("read it in its page" in d["next"] for d in drawn if d.get("page"))
+    session.round = 3
+    assert themes.draw_theme(session)["theme"] == "payment counts"
+    # With no model: the cases' patterns only, a case at random.
+    monkeypatch.setattr(type(no_history), "mode", property(lambda self: NO_MODEL))
+    assert [(t["theme"], t["case"]) for t in themes.pool(no_history)["themes"]] == \
+        [("Minimum pay slide", "domains/credit_risk/cards/cases/CR-7")]
 
 
 def test_a_run_drawn_from_chosen_cases_reads_them_and_not_the_areas_others(no_history, tmp_path,
@@ -3125,24 +3340,29 @@ def test_a_run_drawn_from_chosen_cases_reads_them_and_not_the_areas_others(no_hi
     from agent.agent import _cases_message
 
     root = tmp_path / "wiki"
-    for pid, pattern in [("customer_management/cards/cases/CR-7", "Minimum pay slide"),
-                         ("customer_management/cards/cases/CR-8", "Cash advance burst"),
-                         ("customer_management/cards/cases/CR-9", "Line increase then default"),
+    for pid, pattern in [("credit_risk/cards/cases/CR-7", "Minimum pay slide"),
+                         ("credit_risk/cards/cases/CR-8", "Cash advance burst"),
+                         ("credit_risk/cards/cases/CR-9", "Line increase then default"),
                          ("fraud/takeover/cases/F-2", "Takeover then spend")]:
         path = root / "domains" / f"{pid}.md"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("---\ntitle: A case\nsummary: s\n---\n" + _case("A case", pattern) + "\n")
-    (root / "domains/customer_management/cards/cases/summary.md").write_text(
+    (root / "domains/credit_risk/cards/cases/summary.md").write_text(
         "---\ntitle: What the cases teach\nsummary: s\n---\n# What the cases teach\n\nTogether.\n")
-    (root / "domains/customer_management/cards/cases/CR-0.md").write_text(
+    (root / "domains/credit_risk/cards/cases/CR-0.md").write_text(
         "---\ntitle: No patterns\nsummary: s\n---\n# No patterns\n\n## Key points\n\nx\n")
     monkeypatch.setattr(wiki, "WIKI_DIR", root)
-    monkeypatch.setattr(no_history.cfg.agent.wiki, "domain", "customer_management/cards")
+    monkeypatch.setattr(no_history.cfg.agent.wiki, "domain", "credit_risk/cards")
+    # Unset, a run's cases come from the model's home (agent.wiki.case_domain).
+    monkeypatch.setattr(no_history.cfg.agent.wiki, "case_domain", None)
+    assert wiki.case_domain(no_history.cfg) == "credit_risk/cards"
     themes.save(no_history, ["payment counts"])
-    # The form's list: cases with patterns, by area.
+    # The form's list: cases with patterns, by area - the use case's area only.
     assert [c["case_id"] for c in themes.case_list()] == ["CR-7", "CR-8", "CR-9", "F-2"]
-    # Chosen ids are checked: known, of one area, with patterns to draw.
-    for bad, said in [(["CR-404"], "no case page"), (["CR-7", "F-2"], "several areas"),
+    assert [c["case_id"] for c in themes.case_list("credit_risk/cards")] == ["CR-7", "CR-8", "CR-9"]
+    # Chosen ids are checked: known, of the use case's area, with patterns to draw.
+    for bad, said in [(["CR-404"], "no case page"),
+                      (["CR-7", "F-2"], "F-2 is not of credit_risk/cards"),
                       (["CR-0"], "no Patterns")]:
         with pytest.raises(ValueError, match=said):
             RunParams(cases=bad, levels=["L1"]).resolve(no_history)
@@ -3151,10 +3371,10 @@ def test_a_run_drawn_from_chosen_cases_reads_them_and_not_the_areas_others(no_hi
     assert session.params.cases == ["CR-7", "CR-8"]
     # The area's other cases are held out; the chosen ones, the summary and other areas' rules stay.
     access = session.access()
-    held = wiki.read("domains/customer_management/cards/cases/CR-9", access, root)
+    held = wiki.read("domains/credit_risk/cards/cases/CR-9", access, root)
     assert not held["ok"] and "held out" in held["error"]
-    assert wiki.read("domains/customer_management/cards/cases/CR-7", access, root)["ok"]
-    assert wiki.read("domains/customer_management/cards/cases/summary", access, root)["ok"]
+    assert wiki.read("domains/credit_risk/cards/cases/CR-7", access, root)["ok"]
+    assert wiki.read("domains/credit_risk/cards/cases/summary", access, root)["ok"]
     assert not wiki.read("domains/fraud/takeover/cases/F-2", access, root)["ok"]   # cross-domain, as ever
     assert "CR-9" not in wiki.brief_index(access, root)
     # Its themes are the chosen cases' patterns only - no made themes, no other case.
@@ -3167,7 +3387,7 @@ def test_a_run_drawn_from_chosen_cases_reads_them_and_not_the_areas_others(no_hi
     assert drawn == {"Minimum pay slide", "Cash advance burst"}
     assert not themes.draw_theme(session)["ok"]                     # every pattern drawn: report
     message = _cases_message(session)
-    assert "CR-7, CR-8, of customer_management/cards" in message and "held out" in message
+    assert "CR-7, CR-8, of credit_risk/cards" in message and "held out" in message
     assert "The analyst adds: look at cash" in message
     # Recorded with the run, and a run's chosen cases do not count as a theme explored.
     session.start()
@@ -3175,23 +3395,81 @@ def test_a_run_drawn_from_chosen_cases_reads_them_and_not_the_areas_others(no_hi
     assert "cases: cr-7, cr-8 - look at cash" not in themes.explored(no_history)
 
 
+def test_a_run_drawn_from_all_the_subdomains_cases_takes_every_one(no_history, tmp_path, monkeypatch):
+    from agent import themes, wiki
+    from agent.agent import _cases_message
+    from validation.config import AgentConfig
+
+    root = tmp_path / "wiki"
+    for pid, pattern in [("credit_risk/cards/cases/CR-7", "Minimum pay slide"),
+                         ("credit_risk/cards/cases/CR-8", "Cash advance burst"),
+                         ("credit_risk/loans/cases/L-1", "Refinance loop")]:
+        path = root / "domains" / f"{pid}.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("---\ntitle: A case\nsummary: s\n---\n" + _case("A case", pattern) + "\n")
+    monkeypatch.setattr(wiki, "WIKI_DIR", root)
+    monkeypatch.setattr(no_history.cfg.agent.wiki, "domain", "credit_risk/pot")
+    monkeypatch.setattr(no_history.cfg.agent.wiki, "case_domain", "credit_risk/cards")
+    # case_domain is one subdomain - a domain is refused when the config loads.
+    with pytest.raises(ValueError, match="must be one subdomain"):
+        AgentConfig(wiki={"case_domain": "credit_risk"})
+    session = _session(no_history, "Cases of credit_risk/cards - look at cash", explore=True,
+                       params=RunParams(K=2, levels=["L1"], case_area="credit_risk/cards/"))
+    assert session.params.cases == ["CR-7", "CR-8"] and session.params.case_area == "credit_risk/cards"
+    # Another subdomain, or ids of one: refused, saying why.
+    with pytest.raises(ValueError, match="draws its runs from the cases of agent.wiki.case_domain"):
+        RunParams(case_area="credit_risk/loans", levels=["L1"]).resolve(no_history)
+    with pytest.raises(ValueError, match="L-1 is not of credit_risk/cards"):
+        RunParams(cases=["CR-7", "L-1"], levels=["L1"]).resolve(no_history)
+    # Every case of the subdomain is read - even with the home elsewhere; its themes are their patterns.
+    access = session.access()
+    assert wiki.read("domains/credit_risk/cards/cases/CR-8", access, root)["ok"]
+    assert {t["theme"] for t in themes.pool(no_history, session.params.cases)["themes"]} \
+        == {"Minimum pay slide", "Cash advance burst"}
+    message = _cases_message(session)
+    assert "reviewed cases of credit_risk/cards - all 2" in message and "held out" not in message
+    assert "The analyst adds: look at cash" in message
+    # Recorded with its ids, which a reopened run keeps - a case added since is not drawn in.
+    session.start()
+    assert session.events[-1]["params"]["case_area"] == "credit_risk/cards"
+    again = RunParams(case_area="credit_risk/cards", cases=["CR-7"], levels=["L1"]).resolve(no_history)
+    assert again.cases == ["CR-7"] and again.case_area == "credit_risk/cards"
+    # No subdomain at all: no cases to draw.
+    monkeypatch.setattr(no_history.cfg.agent.wiki, "case_domain", None)
+    monkeypatch.setattr(no_history.cfg.agent.wiki, "domain", None)
+    with pytest.raises(ValueError, match="no subdomain to draw reviewed cases from"):
+        RunParams(cases=["CR-7"], levels=["L1"]).resolve(no_history)
+
+
 def test_the_themes_read_what_the_wiki_knows(no_history, tmp_path, monkeypatch):
     from agent import themes, wiki
 
     root = tmp_path / "wiki"
     for pid, title, body in [
-            ("customer_management/cards/signals", "Signals", "- [kp-0001] (+2/-1) **Pay-rate cliff** - a sudden fall"),
+            ("credit_risk/cards/signals", "Signals", "- [kp-0001] (+2/-1) **Pay-rate cliff** - a sudden fall"),
+            ("credit_risk/cards/cases/summary", "What the cases teach", "- Spend bursts came late."),
             ("fraud/takeover/contact", "Contact changes", "Details change before spend.")]:
         path = root / "domains" / f"{pid}.md"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(f"---\ntitle: {title}\nsummary: {title} in short.\n---\n# {title}\n\n{body}\n")
+    for i in range(3):
+        path = root / "domains/credit_risk/cards/cases" / f"CR-{i}.md"
+        path.write_text(f"---\ntitle: Case {i}\nsummary: s\n---\n" + _case(f"Case {i}", f"Pattern {i}") + "\n")
     monkeypatch.setattr(wiki, "WIKI_DIR", root)
-    monkeypatch.setattr(no_history.cfg.agent.wiki, "domain", "customer_management/cards")
+    monkeypatch.setattr(no_history.cfg.agent.wiki, "domain", "credit_risk/cards")
+    monkeypatch.setattr(no_history.cfg.agent.wiki, "case_domain", "credit_risk/cards")
     known = themes.wiki_digest(no_history)
-    # The home area's points, without ids or counts; other domains in a line each.
+    # The subdomain's pages with their points, without ids or counts; what its cases
+    # teach; each case's key points and patterns, not its id; other areas in a line each.
     assert "* Pay-rate cliff - a sudden fall" in known and "kp-0001" not in known and "+2/-1" not in known
-    assert "Other domains, to borrow from:\n* Contact changes (fraud/takeover)" in known
+    assert "* Spend bursts came late." in known
+    assert "Reviewed cases:\n" in known and "Pattern 0" in known and "Pattern 2" in known and "CR-1" not in known
+    assert "Other areas, to borrow from:\n* Contact changes (fraud/takeover)" in known
     assert "What the wiki knows:" in themes.context_of(no_history)
+    # More cases than fit: a sample - the same one while the cases stay the same.
+    small = themes.wiki_digest(no_history, limit=500)
+    assert "Reviewed cases (" in small and " of 3, at random):" in small
+    assert small == themes.wiki_digest(no_history, limit=500)
 
 
 def test_four_domains_with_subdomains_and_the_home_is_a_subdomain(tmp_path):
@@ -3202,23 +3480,128 @@ def test_four_domains_with_subdomains_and_the_home_is_a_subdomain(tmp_path):
     assert {p.id for p in pages(tmp_path).values() if p.kind == "domain"} \
         == {f"domains/{d}/index" for d in DOMAINS}                       # seeded
     k = Keeper(tmp_path, "x.md")
-    assert "the domains are" in create_page(k, "domains/credit_risk/index", "t", "s", "# t")["error"]
-    assert create_page(k, "domains/customer_management/cards/index", "Cards", "A use case.",
+    assert "the domains are" in create_page(k, "domains/collections/index", "t", "s", "# t")["error"]
+    assert create_page(k, "domains/credit_risk/cards/index", "Cards", "A use case.",
                        "# Cards\n\nSee [[bust_out]] and [[spend_shape]].")["ok"]
-    assert create_page(k, "domains/customer_management/cards/bust_out", "Bust-out", "s", "# Bust-out\n\nx")["ok"]
-    assert create_page(k, "domains/customer_management/spend_shape", "Spend shape",
+    assert create_page(k, "domains/credit_risk/cards/bust_out", "Bust-out", "s", "# Bust-out\n\nx")["ok"]
+    assert create_page(k, "domains/credit_risk/spend_shape", "Spend shape",
                        "Across the domain.", "# Spend shape\n\nx")["ok"]           # a domain's own page
-    assert create_page(k, "domains/customer_management/loans/cases/L-1", "A case", "s", _case("A case", "p"))["ok"]
-    assert create_page(k, "domains/customer_management/cards/cases/C-1", "A case", "s", _case("A case", "q"))["ok"]
+    assert create_page(k, "domains/credit_risk/loans/cases/L-1", "A case", "s", _case("A case", "p"))["ok"]
+    assert create_page(k, "domains/credit_risk/cards/cases/C-1", "A case", "s", _case("A case", "q"))["ok"]
     wiki = pages(tmp_path)
-    assert wiki["domains/customer_management/cards/bust_out"].domain == "customer_management/cards"
-    assert wiki["domains/customer_management/cards/index"].kind == "subdomain"
+    assert wiki["domains/credit_risk/cards/bust_out"].domain == "credit_risk/cards"
+    assert wiki["domains/credit_risk/cards/index"].kind == "subdomain"
     # A subdomain's name links its index; a page name, its subdomain's page, then its domain's.
-    home = Access("customer_management/cards")
-    assert read("cards", home, tmp_path)["page"] == "domains/customer_management/cards/index"
+    home = Access("credit_risk/cards")
+    assert read("cards", home, tmp_path)["page"] == "domains/credit_risk/cards/index"
     assert [l["page"] for l in read("cards", home, tmp_path)["links"]] \
-        == ["domains/customer_management/cards/bust_out", "domains/customer_management/spend_shape"]
+        == ["domains/credit_risk/cards/bust_out", "domains/credit_risk/spend_shape"]
     # The home subdomain's cases are open; a sibling subdomain's are not, unless opened.
     assert read("C-1", home, tmp_path)["ok"] and not read("L-1", home, tmp_path)["ok"]
-    assert read("L-1", Access("customer_management"), tmp_path)["ok"]     # a domain holds its subdomains
-    assert "indexes pages" in delete_page(k, "domains/customer_management/index", "x")["error"]
+    assert read("L-1", Access("credit_risk"), tmp_path)["ok"]     # a domain holds its subdomains
+    assert "indexes pages" in delete_page(k, "domains/credit_risk/index", "x")["error"]
+
+
+def test_a_use_case_with_no_model_builds_on_the_cases_and_compares_them(tmp_path):
+    """data.no_model: the cases' file is all the data - its rows are what features run
+    on, each source is the cases' own history, nothing is screened, and Comparison's
+    two groups are the file's own (its target: 1 a positive case, 0 a negative)."""
+    import copy
+    import shutil
+
+    import pandas as pd
+
+    from agent.analyses import enabled
+    from agent.composer import compose
+    from agent.evaluate import feature_pool
+    from agent.preliminary import preliminary
+
+    # Data of its own: other tests rename the shared workspace's sources.
+    cfg = copy.deepcopy(_workspace_at(generate(tmp_path / "syn" / "data", n_customers=600, seed=3)).cfg)
+    cfg.data.no_model = True
+    cfg.agent.run_dir = str(tmp_path / "runs")
+    cfg.discovery.additional_data.linkage_dir = str(tmp_path / "linkage")
+    folder = tmp_path / "cases"
+    shutil.copytree(cfg.discovery.additional_data.target_cases.dir, folder)
+    # The cases' folder is all the data: each table beside its sample JSON - no
+    # additional data folder.
+    for sample in Path(cfg.discovery.additional_data.dir).glob("*_data_sample.json"):
+        shutil.copy(sample, folder)
+    cfg.discovery.additional_data.dir = None
+    cfg.discovery.additional_data.target_cases.dir = str(folder)
+    cfg.analyses = None                       # its own config's choice: none - what it may run
+    assert [a.name for a in enabled(cfg)] == ["comparison"]           # only what needs no model
+
+    def ready():
+        ws = Workspace.from_config(cfg)
+        session = _session(ws, "payments vs spend", params=RunParams(K=2))
+        for source in ("payments", "spends"):
+            linked = propose_linkage(session, source, LINK, "event_dt")
+            assert linked["ok"], linked
+        return ws, session
+
+    ws, session = ready()
+    cases = pd.read_csv(folder / "transactions.csv")
+    assert len(ws.screen) == len(cases) and "customer_id" not in ws.base_features   # the case's id parts
+    assert ws.sources()["payments"].data_path == folder / "payments.parquet"         # the cases' own table
+    assert "transactions" not in ws.sources()                                        # the cases, not a table
+    brief = compose(session)
+    assert "## The cases" in brief and "No screen and no model" in brief and "Gini gain above" not in brief
+    # Nothing screened: a script that runs and gives the cases values is verified.
+    reply = screen_feature(session, "pay_to_spend_90d", "d", "L2", PAY_TO_SPEND)
+    assert reply["verified"] and reply["gini_gain"] is None and reply["coverage"] == 1.0
+    key = f"{session.run_id}:pay_to_spend_90d"
+    assert key in {f["key"] for f in feature_pool(ws)}
+
+    # No target in the file: the cases alone.
+    alone = preliminary(ws, [key])
+    assert alone["groups"] == {"positive": 24, "negative": 0} and alone["pairs"] == []
+    assert any("no `default` column" in n for n in alone["notes"])
+    assert alone["negatives"]["pay_to_spend_90d"]["n"] > 0              # normalised against the cases
+    # A target in the file: its 1s against its 0s, as many of each.
+    cases["default"] = (cases["customer_id"] % 2 == 0).astype(int)
+    cases.to_csv(folder / "transactions.csv", index=False)
+    ws, session = ready()
+    both = preliminary(ws, [key])
+    assert both["groups"] == {"positive": 12, "negative": 12} and len(both["pairs"]) == 12
+    assert "customer_id" not in both["compare_choices"] and "utilization" in both["compare_choices"]
+
+
+def test_the_brief_says_how_much_history_base_holds_and_an_empty_feature_names_the_slips():
+    """A customer's earlier base rows are a history only as deep as base holds them;
+    a rolling 6 over two rows is missing everywhere. The brief says the depth, read
+    from the ids, and a feature with no value names the two usual slips."""
+    from types import SimpleNamespace
+    from agent.composer.sections import history_depth
+    import numpy as np
+    import pandas as pd
+    from agent.tools.screen import _empty
+
+    shallow = pd.DataFrame({"id": ["7_20240101_A", "7_20240201_A", "8_20240101_A"]})
+    said = history_depth(SimpleNamespace(screen=shallow, id_col="id"))
+    assert "1 to 2 as-of rows" in said and "read a source" in said
+    deep = pd.DataFrame({"id": [f"7_2024{m:02d}01" for m in range(1, 13)]})
+    assert "read a source" not in history_depth(SimpleNamespace(screen=deep, id_col="id"))
+    assert history_depth(SimpleNamespace(screen=pd.DataFrame({"id": ["a", "b"]}), id_col="id")) == ""
+
+    assert "map it by the id" in _empty([np.nan, np.nan], [], 2)
+    assert "map it by the id" not in _empty([1.0, 1.0], [], 2)
+
+
+def test_the_brief_says_how_much_history_each_linked_source_and_aggregate_holds(no_history):
+    """Beside a linked source's columns and a monthly aggregate's, the brief says how
+    many rows a screen id has and how far back before its as-of date they reach - read
+    from the linked rows - so a window is not written longer than the data."""
+    import re
+
+    from agent.composer.sections import columns
+    from agent.tools.aggregate import define_aggregate
+
+    session = _session(no_history, "spend history", params=RunParams(K=3, sources=["spends"]))
+    assert propose_linkage(session, "spends", LINK, "event_dt")["ok"]
+    assert define_aggregate(session, "spends_by_month", "spends", "month",
+                            "monthly spend", BY_MONTH, key="customer_id")["ok"]
+    said = columns(session)
+    found = re.findall(r"history per screen id: \d+% of ids have rows; those have \d+ to \d+ rows "
+                       r"\(median \d+\), reaching back a median \d+ days", said)
+    assert len(found) == 2, said

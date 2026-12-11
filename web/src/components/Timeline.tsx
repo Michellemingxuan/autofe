@@ -1,4 +1,5 @@
 import { BEYOND, type CodeCard, type DataRequest, type RunView, type Step } from '../types'
+import { points } from '../format'
 import { ToolChips } from './ToolChips'
 import s from './Timeline.module.css'
 
@@ -117,7 +118,7 @@ export function Timeline({ view, inView, onSelect }: {
                       ? 'proposed · beyond scope' : `proposed · ${step.request.scope} · reads ${step.request.tables.join(', ')}`)
                     : step.kind === 'stage' ? step.note : STATUS_LABEL[step.status]}
                   {step.row?.delta != null && (
-                    <span className={s.delta}> · Δ {step.row.delta >= 0 ? '+' : ''}{step.row.delta.toFixed(4)}</span>
+                    <span className={s.delta}> · Δ Gini {points(step.row.delta)}</span>
                   )}
                 </div>
               </button>
@@ -178,15 +179,19 @@ function FeatureProgress({ step }: { step: Step }) {
   const executed: Pip = screened !== 'on' ? 'pending'
     : buildFailed || code?.state === 'error' ? 'fail'
     : row || code?.state === 'ok' ? 'on' : 'run'
+  // Verified with no score: a no-model run (src/mode.ts), verified by running on the cases.
+  const byRunning = !!row?.verified && !scored
   const validated: Pip = executed !== 'on' ? 'pending'
-    : scored ? (row!.verified ? 'keep' : 'drop') : row ? 'fail' : 'run'
+    : row?.verified ? 'keep' : scored ? 'drop' : row ? 'fail' : 'run'
   const stages: [string, Pip, string][] = [
     ['proposed', 'on', 'the agent proposed the feature and its code'],
     ['screened', screened, 'checks before anything runs: name, level share, sources, linkage'
       + (sentBack ? ` - sent back ${sentBack}× first, then fixed` : '')],
     ['executed', executed, 'the feature script ran and built the column'],
-    ['validated', validated, 'guards (finite, no spikes, not redundant), the fit on screen_train, '
-      + 'the Gini and capture gains on screen_valid against the gates'],
+    ['validated', validated, byRunning
+      ? 'no model data: verified once its script ran and gave the cases values - nothing screened'
+      : 'guards (finite, no spikes, not redundant), the fit on screen_train, '
+        + 'the gains on screen_valid against the run\'s screening metrics'],
   ]
   return (
     <div className={s.progress}>

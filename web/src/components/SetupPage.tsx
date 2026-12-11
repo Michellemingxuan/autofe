@@ -8,29 +8,21 @@ import {
 } from './SetupFields'
 import { ShotsBody } from './SetupShots'
 import { AddSource, LinkageJob, SourceRow } from './SetupSources'
+import { SETUP, casesOnly, modeOf } from '../mode'
 import s from './SetupPage.module.css'
 
 type Values = Record<string, unknown>
 type Readiness = 'ready' | 'attention' | 'edited'
 
-// The order the agent meets things: the task, the model materials, extra data
-// and where more may come from - then how features are judged.
-const ORDER: SetupBlock['key'][] = ['task', 'model_folder', 'model', 'shots', 'context', 'folder', 'additional',
-                                     'scope', 'evaluation', 'warehouse', 'cases_folder', 'target_cases']
-// The sections, each a heading over its blocks - lettered when there are several.
-const SECTIONS: { title: string; keys: SetupBlock['key'][] }[] = [
-  { title: 'Overview', keys: ['task'] },
-  { title: 'Model materials', keys: ['model_folder', 'model', 'shots', 'context'] },
-  { title: 'Additional materials', keys: ['folder', 'additional', 'scope'] },
-  { title: 'Evaluation', keys: ['evaluation', 'warehouse'] },
-  { title: 'Inference', keys: ['cases_folder', 'target_cases'] },
-]
-const sectionOf = (key: SetupBlock['key']) => SECTIONS.find((g) => g.keys.includes(key))
+// What the page shows - each mode's blocks, sections and titles (src/mode.ts) -
+// set as it draws, from the mode the form says.
+let layout = SETUP.model
+const sectionOf = (key: SetupBlock['key']) => layout.sections.find((g) => g.keys.includes(key))
 // Each section's folder comes first: the paths below it are names inside it.
 const FOLDERS: SetupBlock['key'][] = ['model_folder', 'folder', 'cases_folder']
 const letterOf = (key: SetupBlock['key']) => {
   if (FOLDERS.includes(key)) return null                // the section's folder, ahead of its blocks
-  const keys = (sectionOf(key)?.keys ?? []).filter((k) => !FOLDERS.includes(k))
+  const keys = (sectionOf(key)?.keys ?? []).filter((k) => !FOLDERS.includes(k) && layout.blocks.includes(k))
   return keys.length > 1 ? 'abcdefgh'[keys.indexOf(key)] : null
 }
 const READINESS_LABEL: Record<Readiness, string> = {
@@ -99,7 +91,11 @@ export function SetupPage({ workspace, onChange }: { workspace: Workspace | null
   const checks = usePathCheck(paths)
 
   if (!setup) return <div className={s.page}><p className={s.loading}>Loading the setup…</p></div>
-  const blocks = ORDER.map((k) => setup.blocks.find((b) => b.key === k)).filter(Boolean) as SetupBlock[]
+  // No model dataset: the task, its context, and the cases with their additional data.
+  // The use case's mode is its config's (src/mode.ts): each has its own blocks.
+  const noModel = casesOnly(workspace)
+  layout = SETUP[modeOf(workspace).name]
+  const blocks = layout.blocks.map((k) => setup.blocks.find((b) => b.key === k)).filter(Boolean) as SetupBlock[]
   const state = (b: SetupBlock): Readiness =>
     b.fields.some((f) => isDirty(f, values[f.key])) ? 'edited' : ready(b, workspace, values, checks, cases)
   const readyCount = blocks.filter((b) => state(b) === 'ready').length
@@ -172,16 +168,17 @@ export function SetupPage({ workspace, onChange }: { workspace: Workspace | null
                                      onRemove={async () => { await api.removeSource(src.name); onChange() }} />
                         ))}
                       </div>
-                      <AddSource checks={checks} folder={extraFolder} onAdded={onChange} />
+                      <AddSource checks={checks} folder={noModel ? casesFolder : extraFolder} onAdded={onChange} />
                     </section>
                     {jobId && <LinkageJob jobId={jobId} onClose={() => { setJobId(null); onChange() }} />}
                   </>
                 )}
-                {b.key === 'scope' && <ScopeFields block={b} values={values} set={set} checks={checks} folder={extraFolder} />}
+                {b.key === 'scope' && <ScopeFields block={b} values={values} set={set} checks={checks}
+                                                 folder={noModel ? casesFolder : extraFolder} />}
                 {b.key === 'cases_folder' && <Fields block={b} values={values} set={set} checks={checks} />}
                 {b.key === 'target_cases' && (
                   <TargetCasesFields block={b} values={values} set={set} checks={checks} cases={cases}
-                                     folder={casesFolder} workspace={workspace} />
+                                     folder={casesFolder} workspace={workspace} noModel={noModel} />
                 )}
               </Block>
             </li>
@@ -210,7 +207,10 @@ export function SetupPage({ workspace, onChange }: { workspace: Workspace | null
 // A section's heading goes before the first of its blocks the page has.
 const startsSection = (blocks: SetupBlock[], i: number) =>
   i === 0 || sectionOf(blocks[i].key) !== sectionOf(blocks[i - 1].key)
-const titleOf = (b: SetupBlock) => (letterOf(b.key) ? `${letterOf(b.key)}. ${b.title}` : b.title)
+const titleOf = (b: SetupBlock) => {
+  const title = layout.titles[b.key] ?? b.title
+  return letterOf(b.key) ? `${letterOf(b.key)}. ${title}` : title
+}
 
 /** Whether a block has what the agent needs, judged from what is loaded. */
 function ready(b: SetupBlock, w: Workspace | null, values: Values, checks: PathCheck,
@@ -450,9 +450,9 @@ function Glance({ block, workspace: w, values, checks, cases }: {
 /** The Target cases block: the cases' settings, then the cases' own data for each
  *  additional dataset - the same datasets, in the same order, as the Additional
  *  datasets block; each by default under its own file name in the cases' folder. */
-function TargetCasesFields({ block, values, set, checks, cases, folder, workspace }: {
+function TargetCasesFields({ block, values, set, checks, cases, folder, workspace, noModel = false }: {
   block: SetupBlock; values: Values; set: (k: string, v: unknown) => void; checks: PathCheck
-  cases: TargetCases | null; folder: string; workspace: Workspace | null
+  cases: TargetCases | null; folder: string; workspace: Workspace | null; noModel?: boolean
 }) {
   const histories = block.fields.filter((f) => f.section === 'Histories')
   const linkage = Object.fromEntries((workspace?.sources ?? []).map((x) => [x.name, x.state]))
@@ -471,7 +471,8 @@ function TargetCasesFields({ block, values, set, checks, cases, folder, workspac
           )}
         </div>
       )}
-      <section className={s.part}>
+      {/* No model: the cases' tables are the sources themselves, listed below. */}
+      {!noModel && <section className={s.part}>
         <h3 className={s.partTitle}>The cases' additional datasets
           <Help text="One per additional dataset, in its format - by default its own file name in the folder above. A dataset the verified features read must be there." /></h3>
         <div className={s.histories}>
@@ -499,7 +500,7 @@ function TargetCasesFields({ block, values, set, checks, cases, folder, workspac
           })}
           {!histories.length && <p className={s.empty}>No additional datasets yet.</p>}
         </div>
-      </section>
+      </section>}
     </>
   )
 }

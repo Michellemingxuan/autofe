@@ -62,7 +62,7 @@ stages/
 families.py      the model families: xgboost, ugboost                 ┐ what a use case
 metrics.py       the built-in metrics: Gini, accuracy (+ deviation),   │ picks by name in
                  capture, RMSE, MAE, R²; ugboost's aida ones           │ its config
-statistics.py    the group statistics of Preliminary results           │
+statistics.py    the group statistics of Comparison                    │
 plugins.py       the registry they all register in; loads a use case's ┘ own file
 model.py         fit one model and predict (both the screen and the pipeline use it)
 cli.py, preflight.py, status.py, parallel.py, logging_utils.py - the command line around it

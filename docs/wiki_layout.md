@@ -31,7 +31,7 @@ wiki/                                    its own git repository - kept by the ag
 │   └── .ingested.json                   each file's hash, what it became, its commit
 │
 ├── domains/                             four domains, fixed; each has subdomains - one use case each
-│   ├── customer_management/
+│   ├── credit_risk/
 │   │   ├── index.md                     the domain: overview, links to its subdomains
 │   │   ├── <page>.md                    what holds across its subdomains
 │   │   └── cdss_us_sbs/                 a subdomain: one use case - a product, a portfolio, a model
@@ -67,9 +67,9 @@ On first use the wiki is made from `src/agent/wiki_seed/` (the engines, the four
 domains' index pages and a README) and committed as "Seed the wiki"; pages
 already in the folder are kept, and a seed file the wiki lacks is added later.
 
-The domains are fixed: **underwriting**, **customer_management**, **fraud** and
+The domains are fixed: **underwriting**, **credit_risk**, **fraud** and
 **marketing**. The keeper adds subdomains - one per use case, e.g.
-`customer_management/cdss_us_sbs` - each with its index linked from its domain's.
+`credit_risk/cdss_us_sbs` - each with its index linked from its domain's.
 A page directly under a domain holds what is true across its subdomains; cases
 are always in a subdomain.
 autofe's own repository ignores `wiki/`, so the wiki's pages - which may hold
@@ -93,17 +93,22 @@ A case page has three sections, in this order:
 * **<a short name>** - how it shows, and what would reveal it
 ```
 
-The patterns are themes: an open exploration (a run with no direction) draws
-the patterns of the cases its model may read - its home subdomain's - before the
-themes made from the task description, the least explored first, and reads the
-case for its findings. The cases summary is made from the key points and the
-patterns only, not the findings.
+A Direct Auto-Discovery (a run with no direction and no cases) draws from the
+reviewed cases of the use case's subdomain (`agent.wiki.case_domain`). With the
+model data: the points of the cases summary (what the cases teach together) and
+each case's patterns - and, while those are few, the themes made from the task and
+the wiki. With no model data: a case at random, one of its patterns each round.
+Either way it reads the page the theme came from. The made themes are also the
+form's examples of what a direction can be.
 
-A run can be drawn from chosen cases instead (the case picker under Direction;
-`params.cases`): case ids of one subdomain, each with patterns. Its themes are
-those cases' patterns only, one per round, and the subdomain's other case pages
-are held out of it - refused to its reads, searches, retrieval and brief - so its
-ideas come from the chosen cases. The cases summary and the subpages stay open.
+The cases summary is made from the key points and the patterns only, not the
+findings.
+
+A run can also be drawn from chosen cases (`params.cases`, or every case of the
+subdomain with `params.case_area`) - the run API takes them, though the Discover
+form no longer offers them. Its themes are those cases' patterns only, one per
+round, and the subdomain's other case pages are held out of it - refused to its
+reads, searches, retrieval and brief. The cases summary and the subpages stay open.
 
 The themes made from the task description read the wiki too: the home area's
 pages with their points (no ids or counts) and the other domains' pages in a
@@ -117,7 +122,7 @@ in the model's config:
 ```yaml
 agent:
   wiki:
-    domain: customer_management/cdss_us_sbs   # the home: <domain>/<subdomain>
+    domain: credit_risk/cdss_us_sbs   # the home: <domain>/<subdomain>
     cross_domain_cases: summary    # summary | open
 ```
 
@@ -192,7 +197,7 @@ anything - a failure leaves no edits - and the trace viewer lists it as a
 Consolidation. To run it by hand, for cases already in the wiki:
 
 ```bash
-PYTHONPATH=src python -m agent.wiki_ingest -c <config> --consolidate customer_management/pot_us_sbs
+PYTHONPATH=src python -m agent.wiki_ingest -c <config> --consolidate credit_risk/pot_us_sbs
 PYTHONPATH=src python -m agent.wiki_ingest -c <config> --consolidate      # every subdomain with cases
 ```
 
@@ -256,11 +261,11 @@ Developers drop files in `raw/`; each item is tagged with where it belongs:
 ---
 source: collections team, case reviews Q3
 ---
-## KB [customer_management/cdss_us_sbs]
+## KB [credit_risk/cdss_us_sbs]
 - one knowledge point per bullet
-## KB [fraud, customer_management/cdss_us_sbs]
+## KB [fraud, credit_risk/cdss_us_sbs]
 - a point that bears on both
-## Case CR-30412 [customer_management/cdss_us_sbs]
+## Case CR-30412 [credit_risk/cdss_us_sbs]
 the case review
 ```
 

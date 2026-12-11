@@ -865,7 +865,10 @@ def main(spec_path: str) -> None:
               + f"{type(error).__name__}: {message}\n")
         if note := _missing_column(error, spec):
             tb += note                                  # the last line: what agent.execution keeps
-        out["error"] = tb[-_MAX_TEXT:]
+        # Too long (a deep pandas stack): its end - the script's lines and the error -
+        # under the header, so agent.execution still reads it as a traceback.
+        out["error"] = tb if len(tb) <= _MAX_TEXT else (
+            "Traceback (most recent call last):\n  …\n" + tb[-(_MAX_TEXT - 60):])
     out["stdout"] = printed.getvalue()[-_MAX_TEXT:]
     out["elapsed_s"] = round(time.perf_counter() - started, 2)
     # What the script's data took, above the interpreter and its imports.

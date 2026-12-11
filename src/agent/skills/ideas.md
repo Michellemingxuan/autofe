@@ -70,11 +70,11 @@ method with `engine` before you use it for the first time in a run.
   what collections, underwriting and fraud teams notice first - is one route;
   any route you can name is welcome.
 
-## Draw on the wiki
+## Draw on the wiki - for inspiration, not as a limit
 
 The wiki holds what is known beyond the data: the model's home subdomain - its
 pages and reviewed cases - what holds across its domain, and other domains
-(underwriting, customer_management, fraud, marketing) to borrow from.
+(underwriting, credit_risk, fraud, marketing) to borrow from.
 Its knowledge is kept as points (`kp-0042`), each with counts of how often
 features drawn from it held up (+) or failed (-) in evaluation.
 
@@ -83,9 +83,21 @@ should - `mechanism` and `contrastive` in-domain (the home subdomain, its cases,
 the lessons of earlier runs), `analogy` cross-domain (other domains and their
 cases' summaries) - and returns the best points and passages. Retrieve for each
 engine of the round, read the pages behind the best hits (`wiki_read`), and
-`wiki_search` for anything else. Put the points an idea draws on in its
-`sources`: their counts follow its features. Prefer points that held up; a point
-with many failures needs a new angle, not a repeat.
+`wiki_search` for anything else.
+
+What comes back is a starting point, not the menu:
+
+* Use a point as a spark - push it to a new horizon, grain or data source, combine
+  two, turn it around, or ask what would break it. Copying a point into a feature
+  is the least of what it can give.
+* The wiki is what has been written down so far, not all there is. Every round
+  should also hold ideas it does not suggest - from the data itself, the engines,
+  and what you know of the business. No hit on a query is no reason to drop it.
+* A point with many failures needs a new angle, not a repeat - and one that held
+  up is worth reaching past, not only re-using.
+
+Put the points an idea draws on in its `sources`: their counts follow its features.
+An idea that draws on none leaves `sources` empty - that is welcome, not a gap.
 The model's own `experiments/` pages reflect on its earlier runs and their
 evaluations: build on what held up on test, and do not repeat what failed.
 

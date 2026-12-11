@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { api, usePolled } from '../api'
 import type { PoolFeature } from '../types'
 import { ConfirmButton } from './ConfirmButton'
-import { signed } from './EvalPanel'
+import { change } from './EvalPanel'
+import { metricChange, points } from '../format'
 import s from './EvaluatePage.module.css'
 
 /**
@@ -23,13 +24,14 @@ const startDrag = (key: string) => (e: React.DragEvent) => {
 }
 const slug = (name: string) => name.trim().replace(/\W+/g, '_').replace(/^_+|_+$/g, '')
 
-export function EvaluatePage({ onStarted }: { onStarted: (id: string) => void }) {
+export function EvaluatePage({ onStarted, noModel = false }: { onStarted: (id: string) => void; noModel?: boolean }) {
   const [pool, refreshPool] = usePolled(api.features, [], 10000)
   // The metrics' labels, for the screen gains each feature shows.
   const [plugins] = usePolled(api.plugins, [], 300000)
   const labels: Record<string, string> = {
     ...Object.fromEntries((plugins?.metrics ?? []).map((m) => [m.name, m.label])),
     adj_gini: 'Gini', capture: 'Capture' }
+  const lower = new Set((plugins?.metrics ?? []).filter((m) => m.higher_is_better === false).map((m) => m.name))
   const [picked, setPicked] = useState<string[]>([])           // evaluated alone
   const [combos, setCombos] = useState<Combo[]>([])
   // Then base + the singles together: every one that reached modelling, or the passing ones.
@@ -133,7 +135,7 @@ export function EvaluatePage({ onStarted }: { onStarted: (id: string) => void })
         <section className={s.pool}>
           <div className={s.panelHead}>
             <span className={`eyebrow ${s.panelTitle}`}>Feature pool</span>
-            <span className={s.meta}>{pool?.length ?? 0} verified · {groups.length} directions · tick, or drag into a combination</span>
+            <span className={s.meta}>{pool?.length ?? 0} verified · {groups.length} directions{noModel ? '' : ' · tick, or drag into a combination'}</span>
           </div>
           <SearchBox value={query} onChange={setQuery} shown={shown.length} total={pool?.length ?? 0}
                      placeholder="Search name, description, direction, source or code" />
@@ -148,15 +150,15 @@ export function EvaluatePage({ onStarted }: { onStarted: (id: string) => void })
               <div key={g.run_id} className={s.group}>
                 <div className={s.groupHead}>
                   <span className={s.groupDirection}>{g.direction}</span>
-                  <button className={s.link} onClick={() => {
+                  {!noModel && <button className={s.link} onClick={() => {
                     const keys = g.features.filter((f) => !blockedBy(f)).map((f) => f.key)
                     const all = keys.every((k) => picked.includes(k))
                     setPicked(all ? picked.filter((k) => !keys.includes(k))
                                   : [...picked, ...keys.filter((k) => !picked.includes(k))])
-                  }}>select all</button>
+                  }}>select all</button>}
                 </div>
                 {g.features.map((f) => (
-                  <PoolRow key={f.key} feature={f} picked={picked.includes(f.key)} labels={labels}
+                  <PoolRow key={f.key} feature={f} picked={picked.includes(f.key)} labels={labels} lower={lower} noModel={noModel}
                            open={opened === f.key}
                            onPick={() => toggle(f.key)}
                            onOpen={() => setOpened(opened === f.key ? null : f.key)}
@@ -167,6 +169,8 @@ export function EvaluatePage({ onStarted }: { onStarted: (id: string) => void })
           </div>
         </section>
 
+        {/* No model dataset: nothing to train - the pool feeds Comparison. */}
+        {!noModel && (
         <div className={s.side}>
           <section className={s.card}>
             <div className={`eyebrow ${s.panelTitle}`}>Evaluation set</div>
@@ -256,6 +260,7 @@ export function EvaluatePage({ onStarted }: { onStarted: (id: string) => void })
             </button>
           </section>
         </div>
+        )}
       </div>
     </div>
   )
@@ -291,25 +296,28 @@ function blockedBy(f: PoolFeature): string {
   return ''
 }
 
-/** A feature's screen gains, labelled: each metric its run screened on (for an
- *  error or a deviation, its fall); a run from before they were kept, Gini. */
-function ScreenGains({ f, labels }: { f: PoolFeature; labels: Record<string, string> }) {
+/** A feature's screen gains, labelled: each metric its run screened on - shown as
+ *  the change, red when worse (an error or a deviation is better when it falls); a
+ *  run from before they were kept, Gini. */
+function ScreenGains({ f, labels, lower }: { f: PoolFeature; labels: Record<string, string>; lower: Set<string> }) {
   const first = (m: string) => (m === 'adj_gini' ? 0 : m === 'capture' ? 1 : 2)     // as Discover lists them
   const gains = (Object.entries(f.gains ?? {}).filter(([, g]) => g != null) as [string, number][])
     .sort(([a], [b]) => first(a) - first(b))
+  // Nothing measured (a no-model use case screens nothing): no gains to show.
+  if (!gains.length && f.delta == null) return null
   const shown: [string, number][] = gains.length ? gains : [['adj_gini', f.delta]]
   return (
     <span className={s.gains} title="Its gain over base on the screen sample, on each metric its run screened on">
       {shown.map(([m, g]) => (
         <span key={m} className={`${s.delta} ${g < 0 ? s.deltaBad : ''}`}>
-          {labels[m] ?? m} Δ {signed(g)}</span>
+          {labels[m] ?? m} Δ {metricChange(m, change(g, !lower.has(m)))}</span>
       ))}
     </span>
   )
 }
 
-function PoolRow({ feature: f, picked, open, onPick, onOpen, onRemove, labels }: {
-  feature: PoolFeature; picked: boolean; open: boolean; labels: Record<string, string>
+function PoolRow({ feature: f, picked, open, onPick, onOpen, onRemove, labels, lower, noModel = false }: {
+  feature: PoolFeature; picked: boolean; open: boolean; labels: Record<string, string>; lower: Set<string>; noModel?: boolean
   onPick: () => void; onOpen: () => void; onRemove: () => Promise<void>
 }) {
   const blocked = blockedBy(f)
@@ -317,8 +325,10 @@ function PoolRow({ feature: f, picked, open, onPick, onOpen, onRemove, labels }:
     <div className={`${s.feature} ${picked ? s.on : ''} ${open ? s.featureOpen : ''}`}
          draggable={!blocked} onDragStart={startDrag(f.key)}>
       <div className={s.featureRow}>
-        <input type="checkbox" checked={picked} onChange={onPick} disabled={!!blocked}
-               title={blocked || 'select for evaluation'} />
+        {!noModel && (
+          <input type="checkbox" checked={picked} onChange={onPick} disabled={!!blocked}
+                 title={blocked || 'select for evaluation'} />
+        )}
         <button className={s.featureBody} onClick={onOpen}>
           <span className={s.featureTop}>
             <span className={s.chev}>{open ? '▾' : '▸'}</span>
@@ -326,12 +336,12 @@ function PoolRow({ feature: f, picked, open, onPick, onOpen, onRemove, labels }:
             <span className={s.level}>{f.level}</span>
             {f.unmeasured
               ? <span className={s.unmeasured} title="Constant on the screen sample - what it flags is rare there. Only an evaluation on the full data can judge it.">unmeasured on sample</span>
-              : <ScreenGains f={f} labels={labels} />}
+              : <ScreenGains f={f} labels={labels} lower={lower} />}
           </span>
           <span className={s.desc}>{f.description}</span>
           {f.sources.length > 0 && <span className={s.sources}>{f.sources.join(' + ')}</span>}
           {blocked && <span className={s.missing}>{blocked}</span>}
-          <Evaluated status={f.evaluation} />
+          {!noModel && <Evaluated status={f.evaluation} />}
         </button>
       </div>
       {open && (
@@ -368,7 +378,7 @@ function Evaluated({ status }: { status?: PoolFeature['evaluation'] }) {
             {one.not_trained?.startsWith('training failed') ? 'training failed' : 'dropped before modelling'}</span>
         : <span className={`${s.evalTag} ${one.verdict === 'PASS' ? s.evalPass : s.evalFail}`}
                 title={one.reason || undefined}>
-            evaluated · {one.verdict ?? '–'}{one.gini_gain != null ? ` · test Δ ${signed(one.gini_gain)}` : ''}</span>)}
+            evaluated · {one.verdict ?? '–'}{one.gini_gain != null ? ` · test Δ Gini ${points(one.gini_gain)}` : ''}</span>)}
       {status.combinations.length > 0 && (
         <span className={s.evalCombo}>in {status.combinations.map((c) =>
           `⊕ ${AUTO_COMBO[c.name] ?? c.name} (${c.members.join(' + ')})`).join(', ')}</span>

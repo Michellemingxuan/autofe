@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, usePolled, type JobKind } from '../api'
 import type { ApprovalCard, CodeCard, DataRequest, RunView, Step, TraceItem } from '../types'
+import { metricChange, points } from '../format'
 import { ConfirmButton } from './ConfirmButton'
 import { ToolChips } from './ToolChips'
 import s from './Trace.module.css'
@@ -20,7 +21,6 @@ const L3_STATUS: Partial<Record<Step['status'], string>> = {
   verified: 'kept', rejected: 'dropped', running: 'proposed', sent_back: 'sent back · no cost',
 }
 
-const signed = (x: number) => `${x >= 0 ? '+' : ''}${x.toFixed(4)}`
 
 /**
  * The agent's work as steps - explore, linkage, each intent, data requests,
@@ -43,6 +43,7 @@ export function Trace({ jobKind, jobId, view, jumpTo = null, onInView, onDeleteI
   const labels: Record<string, string> = {
     ...Object.fromEntries((plugins?.metrics ?? []).map((m) => [m.name, m.label])),
     adj_gini: 'Gini', capture: 'capture' }
+  const lower = new Set((plugins?.metrics ?? []).filter((m) => m.higher_is_better === false).map((m) => m.name))
   const [toggled, setToggled] = useState<Record<number, boolean>>({})
 
   const lastId = view.steps.length ? view.steps[view.steps.length - 1].id : -1
@@ -89,7 +90,7 @@ export function Trace({ jobKind, jobId, view, jumpTo = null, onInView, onDeleteI
         {view.steps.length === 0 && <div className={s.empty}>Waiting for the agent…</div>}
         {view.steps.map((step) => (
           <StepCard key={step.id} step={step} job={{ kind: jobKind, id: jobId }} open={isOpen(step)}
-                    l3={l3} requests={view.requests} labels={labels}
+                    l3={l3} requests={view.requests} labels={labels} lower={lower}
                     onDeleteIntent={view.status === 'done' ? onDeleteIntent : undefined}
                     onToggle={() => setToggled((t) => ({ ...t, [step.id]: !isOpen(step) }))} />
         ))}
@@ -111,26 +112,29 @@ function stepSummary(step: Step): string {
 
 type Job = { kind: JobKind; id: string }
 
-/** A screened feature's gains on the run's own screening metrics (for an error, its
- *  fall); a run from before they were recorded shows Gini and capture. */
-function gainsText(row: NonNullable<Step['row']>, labels: Record<string, string>): string {
+/** A screened feature's gains on the run's own screening metrics, each shown as the
+ *  change (an error or a deviation is better when it falls: negative); a run from
+ *  before they were recorded shows Gini and capture. */
+function gainsText(row: NonNullable<Step['row']>, labels: Record<string, string>, lower: Set<string>): string {
   // Stopped before the fit - a copy of a model column, no values, a failed script:
   // nothing was scored, and the reason below says why.
+  // No model data (nothing screened): a verified feature is one whose script ran.
+  if (row.verified && row.delta == null && !Object.values(row.gains ?? {}).some((g) => g != null)) return 'runs on the cases'
   if (row.unmeasured) return 'constant on the sample'
   if (row.delta == null && !Object.values(row.gains ?? {}).some((g) => g != null)) return 'not fitted'
   const gains = Object.entries(row.gains ?? {})
   if (gains.length) {
     return gains.every(([, g]) => g == null) ? 'no score'
-      : gains.map(([m, g]) => `${labels[m] ?? m} Δ ${g == null ? 'n/a' : signed(g)}`).join(' · ')
+      : gains.map(([m, g]) => `${labels[m] ?? m} Δ ${g == null ? 'n/a' : metricChange(m, lower.has(m) ? -g : g)}`).join(' · ')
   }
   if (row.delta == null) return 'no score'
-  return `Gini Δ ${signed(row.delta)}` + (row.capture_gain != null ? ` · capture Δ ${signed(row.capture_gain)}` : '')
+  return `Gini Δ ${points(row.delta)}` + (row.capture_gain != null ? ` · capture Δ ${points(row.capture_gain)}` : '')
 }
 
-function StepCard({ step, job, open, onToggle, onDeleteIntent, l3 = false, requests = [], labels = {} }: {
+function StepCard({ step, job, open, onToggle, onDeleteIntent, l3 = false, requests = [], labels = {}, lower = new Set<string>() }: {
   step: Step; job: Job; open: boolean; onToggle: () => void
   onDeleteIntent?: (name: string) => Promise<unknown>
-  l3?: boolean; requests?: DataRequest[]; labels?: Record<string, string>
+  l3?: boolean; requests?: DataRequest[]; labels?: Record<string, string>; lower?: Set<string>
 }) {
   if (l3) return <L3StepCard step={step} job={job} open={open} onToggle={onToggle} requests={requests} />
   const label = step.kind === 'intent' && step.row
@@ -143,7 +147,7 @@ function StepCard({ step, job, open, onToggle, onDeleteIntent, l3 = false, reque
         <span className={`${s.dot} ${s[step.status]}`} />
         <span className={s.kindLabel}>{label}</span>
         <span className={s.stepTitle}>{step.title}</span>
-        {step.row?.delta != null && <span className={s.delta}>Δ {signed(step.row.delta)}</span>}
+        {step.row?.delta != null && <span className={s.delta}>Δ Gini {points(step.row.delta)}</span>}
         <span className={`${s.status} ${s[step.status]}`}>{STATUS_LABEL[step.status]}</span>
         <span className={s.chev}>{open ? '▾' : '▸'}</span>
       </button>
@@ -162,7 +166,7 @@ function StepCard({ step, job, open, onToggle, onDeleteIntent, l3 = false, reque
             <div className={`${s.result} ${step.row.verified ? s.resultOk : s.resultNo}`}>
               <div className={s.resultTop}>
                 <span className={s.resultName}>{step.row.name}</span>
-                <span className={s.resultDelta}>{gainsText(step.row, labels)}</span>
+                <span className={s.resultDelta}>{gainsText(step.row, labels, lower)}</span>
                 <span className={s.resultVerdict}>
                   {step.row.deleted ? 'removed from pool' : step.row.verified ? 'verified'
                     : step.row.unmeasured ? 'unmeasured on sample' : 'not verified'}
@@ -175,7 +179,7 @@ function StepCard({ step, job, open, onToggle, onDeleteIntent, l3 = false, reque
               <div className={s.resultDesc}>{step.row.description}</div>
               <div className={s.resultMeta}>
                 {step.row.sources.length > 0 && <>sources: {step.row.sources.join(', ')} · </>}
-                {step.row.coverage != null && <>coverage {(step.row.coverage * 100).toFixed(0)}%</>}
+                {step.row.coverage != null && <span title="The share of screen rows with a value - missing is fine: the trees use it">non-missing {(step.row.coverage * 100).toFixed(0)}%</span>}
                 {step.row.complexity && (
                   <span title={`${step.row.complexity.operators} operations, ${step.row.complexity.inputs} inputs, `
                     + `depth ${step.row.complexity.depth}, ${step.row.complexity.time_windows} time windows`}>

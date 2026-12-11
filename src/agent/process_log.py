@@ -39,6 +39,7 @@ CATEGORIES = {
     "redundant": "redundant with a base column",
     "explained": "C1 - redundant: a near-copy of a model column",
     "no_signal": "C2 - no signal: the feature alone barely ranks the outcome",
+    "constant": "constant - one value, or none, on every screen row: nothing to measure",
     "spike": "a spike - an epsilon-guarded division blew up",
     "non_finite": "infinite or not-a-number values",
     "script_error": "the script failed",
@@ -55,7 +56,7 @@ CATEGORIES = {
     "name": "a name already taken, or not a valid name",
     "target_met": "a level whose target was already met",
     "attempts": "no attempts left",
-    "probe_gate": "screened again before probing, after failed scripts",
+    "probe_gate": "screened before probing - the first script, or after failed scripts",
     "ideas_first": "proposed before the ideas were recorded",
     "early_report": "reported short of the target",
     "ideas": "ideas that did not pass the checks",
@@ -69,6 +70,7 @@ def outcome_of_feature(e: dict[str, Any]) -> str:
         return "verified"
     reason = str(e.get("reason") or "")
     for pattern, category in ((r"^script failed", "script_error"), (r"^build\(\) returned", "contract"),
+                              (r"^(no screen row has a value|every screen row has the same value)", "constant"),
                               (r"^explained by the model", "explained"),
                               (r"^no (new )?signal", "no_signal"),
                               (r"redundant", "redundant"), (r"spikes", "spike"),
@@ -84,7 +86,7 @@ def outcome_of_refusal(error: str) -> str:
     for pattern, category in (
             (r"identical to|the same data as", "duplicate"),
             (r"the same code as|reads much like", "seen_before"),
-            (r"look before the next attempt", "probe_gate"),
+            (r"look before the (next|first) attempt", "probe_gate"),
             (r"no ideas recorded", "ideas_first"),
             (r"target .*is met|target of \d+ is met", "target_met"),
             (r"attempts are used", "attempts"),

@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { api, usePolled } from '../api'
 import type { CurvePoint, PluginEntry, Preliminary, PreliminarySide } from '../types'
 import { pct, signed } from './EvalPanel'
-import s from './PreliminaryPage.module.css'
+import s from './ComparisonPage.module.css'
 
 const BINS = [7, 14, 30, 60, 90]
 const WINDOWS = [30, 90, 120, 180, 365]
@@ -37,7 +37,7 @@ function useKept<T>(key: string, initial: T): [T, (v: T | ((old: T) => T)) => vo
   return [value, set]
 }
 
-export function PreliminaryPage() {
+export function ComparisonPage() {
   const [pool] = usePolled(api.features, [], 10000)
   const [plugins] = usePolled(api.plugins, [], 60000)
   const [query, setQuery] = useKept('query', '')
@@ -92,7 +92,7 @@ export function PreliminaryPage() {
       <header className={s.header}>
         <div className={s.headText}>
           <span className={`eyebrow ${s.eyebrow}`}>Step 4 · Evaluate</span>
-          <h1 className={s.title}>Preliminary results</h1>
+          <h1 className={s.title}>Comparison</h1>
         </div>
         <div className={s.controls}>
           <label>Bin
@@ -318,7 +318,9 @@ function Curves({ data, busy, selected, onCompare, onResample }: {
     setHidden((h) => h.filter((n) => all.includes(n)))
   }, [data])  // eslint-disable-line
   const plotted = all.filter((n) => !hidden.includes(n))
-  const pairs = order ? data.pairs.map(([c], i) => [c, data.pairs[order[i]]?.[1] ?? ''] as [string, string])
+  // No non-cases (a no-model use case whose file has no target): step through the cases.
+  const pairs = !data.pairs.length ? Object.keys(data.timelines.positive).map((c) => [c, ''] as [string, string])
+    : order ? data.pairs.map(([c], i) => [c, data.pairs[order[i]]?.[1] ?? ''] as [string, string])
     : data.pairs
   const [pos, neg] = pairs[pair] ?? ['', '']
   const shuffle = () => {
@@ -366,16 +368,20 @@ function Curves({ data, busy, selected, onCompare, onResample }: {
         {mode === 'cases' && pairs.length > 0 && (
           <div className={s.stepper}>
             <button disabled={pair === 0} onClick={() => setPair(pair - 1)} aria-label="Previous pair">‹</button>
-            <span>pair {pair + 1} of {pairs.length}</span>
+            <span>{data.groups.negative ? 'pair' : 'case'} {pair + 1} of {pairs.length}</span>
             <button disabled={pair >= pairs.length - 1} onClick={() => setPair(pair + 1)}
                     aria-label="Next pair">›</button>
-            <button className={s.textBtn} onClick={shuffle}
-                    title="Pair each case with another of the same non-cases, at random">Shuffle pairs</button>
+            {data.groups.negative > 0 && (
+              <button className={s.textBtn} onClick={shuffle}
+                      title="Pair each case with another of the same non-cases, at random">Shuffle pairs</button>
+            )}
           </div>
         )}
-        <button className={s.textBtn} onClick={onResample} disabled={busy}
-                title={`Draw ${data.groups.negative} other non-cases from the screen sample - the statistics change with them`}>
-          {busy ? 'Drawing…' : 'Resample non-cases'}</button>
+        {data.groups.negative > 0 && (
+          <button className={s.textBtn} onClick={onResample} disabled={busy}
+                  title={`Draw ${data.groups.negative} other non-cases - the statistics change with them`}>
+            {busy ? 'Drawing…' : 'Resample non-cases'}</button>
+        )}
         <div className={s.segment}>
           <button className={normalised ? s.segOn : ''} onClick={() => setNormalised(true)}
                   title="Each series in the non-cases' standard deviations from their mean: one axis for all">
@@ -420,6 +426,7 @@ function Curves({ data, busy, selected, onCompare, onResample }: {
           <Chart window={data.window} lines={panels.positive} domain={domain} zero={normalised}
                  empty={plotted.length ? undefined : 'nothing shown'} />
         </div>
+        {data.groups.negative > 0 && (
         <div className={s.panel}>
           <div className={s.panelHead}>
             <span className={s.panelTitle}>Non-case</span>
@@ -428,8 +435,9 @@ function Curves({ data, busy, selected, onCompare, onResample }: {
           <Chart window={data.window} lines={panels.negative} domain={domain} zero={normalised}
                  empty={plotted.length ? undefined : 'nothing shown'} />
         </div>
+        )}
       </div>
-      <div className={s.meta}>{normalised ? 'In the non-cases\' standard deviations from their mean; 0 is their mean.'
+      <div className={s.meta}>{normalised ? `In the ${data.groups.negative ? 'non-cases\'' : 'cases\''} standard deviations from their mean; 0 is their mean.`
         : 'Raw values - series on different scales share one axis.'} Both panels on one axis · lined up on {data.event}.</div>
     </section>
   )
