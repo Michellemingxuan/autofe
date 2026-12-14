@@ -319,7 +319,7 @@ class LLMConfig:
     # re-issued, and timeout_s stays generous enough that the retry can outlast a
     # stall that does resolve. See discovery/llm.py. Left at these defaults, a
     # reasoning model (gpt-5 ...) gets 360s and 150s (agent.llm.timeouts).
-    timeout_s: float = 180.0
+    timeout_s: float = 7200.0
     stall_retry_s: float = 40.0
     max_attempts: int = 3
     backoff_s: float = 5.0
@@ -538,10 +538,10 @@ class TimeoutsConfig:
     # not a limit).
     slow_script_s: float = 30.0
     # A linkage inside a run: the screen ids against the whole source.
-    linkage_s: float = 600.0
+    linkage_s: float = 1800.0
     # Evaluate: each linkage and feature on all three full splits - every id
     # against the whole extract.
-    eval_s: float = 3600.0
+    eval_s: float = 86400.0
 
 
 @dataclass
@@ -614,6 +614,9 @@ class WarehouseConfig:
     max_attempts: int = 4              # SQL drafts per feature before it is given up
     check_rows: int = 2000             # screen ids the SQL is checked on, against its screened values
     tolerance: float = 1e-6            # |sql - screened| allowed (relative to the scale)
+    # Share of the checked ids allowed to differ: the warehouse's tables and the local
+    # sample the screen ran on can disagree on a few source rows, which no SQL fixes.
+    max_differ: float = 0.005
     max_gb: Optional[float] = None     # refuse a query that would scan more (dry run first)
 
 

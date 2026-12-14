@@ -94,6 +94,9 @@ def load(cache_dir: str, key: str, model_dir: Optional[str]) -> Optional[tuple[A
         logger.warning("base cache %s unreadable (%s); training base again", key, error)
         return None
     model = next(iter(sorted(entry.glob("base.*"))), None)
+    if model is not None and model.stat().st_size == 0:
+        logger.warning("base cache %s holds an empty model (its save failed); training base again", key)
+        return None
     if model is not None:
         if model_dir:
             target = Path(model_dir) / model.name

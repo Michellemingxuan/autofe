@@ -7,8 +7,10 @@ evaluation with ``agent.warehouse.enabled``:
 1. **translates** each chosen feature - its ``build()`` code, the linkage of its
    sources, its aggregates - into one BigQuery query (a model call, ``TRANSLATOR``);
 2. **checks** the query on the screen ids against the values the screen computed
-   (``<run>/values/<name>.parquet``): it must give the same value per id, within
-   ``tolerance``; a mismatch goes back to the model with the rows that differ, up to
+   (``<run>/values/<name>.parquet``): with `base` every screened id - the population
+   a rank or a mean was taken over - it must give the same value per id on up to
+   ``check_rows`` of them, within ``tolerance`` - all but ``max_differ`` of them, as
+   the warehouse and the screen's local sample can disagree on a few source rows; a mismatch goes back to the model with the rows that differ, up to
    ``max_attempts`` drafts;
 3. **exports** the checked query over every id of the split tables - a table, then
    ``EXPORT DATA`` to ``bucket`` in CSV shards, combined into one file;
@@ -134,7 +136,9 @@ function computed it on a sample, so it can be built over the full data.
 
 The query may read:
 * `base` - one column `{id}`: the ids to compute the feature for (every id of the model's
-  splits; on the check, a sample of them). Its ids look like the split tables' `{id}`.
+  splits; on the check, the sample's ids the Python ran on). Its ids look like the split
+  tables' `{id}`. A statistic over all ids (a rank, a quantile, a mean) is over `base`'s
+  ids, as the Python's was over its `base`.
 * the model's split tables: {splits}
 * the additional sources' tables: {sources}
 It returns one row per id of `base`, with exactly two columns: `{id}` and `{name}`. An id
@@ -180,8 +184,9 @@ def _base_sql(table_or_tables: list[str], id_col: str) -> str:
 
 
 def check(result: pd.DataFrame, screened: pd.DataFrame, id_col: str, name: str,
-          tolerance: float) -> dict[str, Any]:
-    """The query's values against the screened ones, id by id: passed, and what differs."""
+          tolerance: float, max_differ: float = 0.0) -> dict[str, Any]:
+    """The query's values against the screened ones, id by id: passed - at most
+    ``max_differ`` of the ids differ - and what differs."""
     if id_col not in result.columns or name not in result.columns:
         return {"ok": False, "said": f"the result has columns {list(result.columns)}, not "
                                      f"`{id_col}` and `{name}`", "examples": []}
@@ -197,11 +202,13 @@ def check(result: pd.DataFrame, screened: pd.DataFrame, id_col: str, name: str,
     scale = max(1.0, float(np.nanmax(np.abs(want.to_numpy()))) if want.notna().any() else 1.0)
     same = (got.isna() & want.isna()) | ((got - want).abs() <= tolerance * scale)
     bad = want.index[~same]
-    out = {"ok": len(bad) == 0, "rows": int(len(want)), "differ": int(len(bad)),
+    out = {"ok": len(bad) <= max_differ * len(want), "rows": int(len(want)), "differ": int(len(bad)),
            "missing_ids": int(len(missing)),
            "examples": [{"id": i, "python": None if pd.isna(want[i]) else float(want[i]),
                          "sql": None if pd.isna(got[i]) else float(got[i])} for i in bad[:8]]}
-    out["said"] = ("every value matches" if out["ok"] else
+    out["said"] = (("every value matches" if not len(bad) else
+                    f"{len(bad)} of {len(want)} differ, within the {max_differ:.2%} allowed")
+                   if out["ok"] else
                    f"{len(bad)} of {len(want)} differ" + (f" ({len(missing)} ids missing)" if len(missing) else ""))
     return out
 
@@ -250,8 +257,12 @@ def translate(cfg: Any, wh: Warehouse, feature: dict[str, Any], screened: pd.Dat
     check ids, or ``max_attempts`` are used. Returns {ok, sql, attempts, check}."""
     w = cfg.agent.warehouse
     id_col = w.id_column or cfg.data.id_cols[0]
-    sample = screened.dropna(subset=["id"]).sample(n=min(w.check_rows, len(screened)), random_state=0)
-    ids = wh.upload_ids(sample["id"].rename(id_col), f"autofe_check_{tag}")
+    population = screened.dropna(subset=["id"])
+    sample = population.sample(n=min(w.check_rows, len(population)), random_state=0)
+    # base is every screened id, not just the compared ones: a feature that ranks or
+    # scales against the other ids (rank, quantile, mean) gives the screened values
+    # only over the population the Python built it on.
+    ids = wh.upload_ids(population["id"].rename(id_col), f"autofe_check_{tag}")
     prompt = _prompt(cfg, feature, id_col, cfg.data.id_format and f"How an id encodes its parts: "
                                                                    f"{cfg.data.id_format}" or "")
     attempts: list[dict[str, Any]] = []
@@ -263,7 +274,8 @@ def translate(cfg: Any, wh: Warehouse, feature: dict[str, Any], screened: pd.Dat
                 result = {"ok": False, "said": f"it would scan {gb:,.1f} GB, over the "
                                                 f"{w.max_gb:,.1f} GB allowed - scan less", "examples": []}
             else:
-                result = check(wh.query(sql), sample, id_col, feature["name"], w.tolerance)
+                result = check(wh.query(sql), sample, id_col, feature["name"], w.tolerance,
+                               w.max_differ)
         except Exception as exc:  # noqa: BLE001 - the error goes back to the model
             result = {"ok": False, "said": f"it failed: {type(exc).__name__}: {str(exc)[:600]}",
                       "examples": []}
@@ -295,7 +307,7 @@ def materialise(evaluation: Any) -> dict[str, pd.DataFrame]:
     w = cfg.agent.warehouse
     if not w.splits:
         raise ValueError("agent.warehouse.splits names no tables - the full data's splits")
-    wh = WAREHOUSES[w.backend](w)
+    wh = WAREHOUSESw.backend
     id_col = w.id_column or cfg.data.id_cols[0]
     frames = {split: read_frame(cfg.data, path) for split, path in cfg.data.paths.items()}
     keep = Path(cfg.agent.run_dir) / "warehouse"

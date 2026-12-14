@@ -240,6 +240,10 @@ class UGBoost(ModelFamily):
     def save(self, model, stem):
         path = Path(f"{stem}{self.suffix}")
         model.save_pmml(str(path))
+        if not path.exists() or path.stat().st_size == 0:
+            # ugboost logs a failed write instead of raising - over 2 GiB on macOS, say
+            path.unlink(missing_ok=True)
+            raise RuntimeError(f"ugboost wrote no PMML to {path} - see its log for why")
         return path
 
     def load(self, path, params: Optional[Mapping[str, Any]] = None):

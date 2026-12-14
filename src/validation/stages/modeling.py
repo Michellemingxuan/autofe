@@ -165,7 +165,12 @@ def _train_variant(
 
         if model_dir:
             Path(model_dir).mkdir(parents=True, exist_ok=True)
-            result.model_path = str(model_store.save(fam, booster, Path(model_dir) / spec.name, store))
+            try:
+                result.model_path = str(model_store.save(fam, booster, Path(model_dir) / spec.name, store))
+            except Exception as exc:  # noqa: BLE001 - its scores are made: measured all the same
+                logger.warning("variant %s: its model could not be kept (%s: %s) - measured on its "
+                               "scores; nothing can score it again (SHAP, inference)",
+                               spec.name, type(exc).__name__, exc)
     except Exception as exc:  # a single bad variant should not sink the run
         result.error = f"{type(exc).__name__}: {exc}"
         logger.exception("variant %s failed", spec.name)

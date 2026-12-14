@@ -53,44 +53,6 @@ export function RequestsPage() {
       </header>
 
       <div className={s.body}>
-        <section className={s.pool}>
-          <div className={s.panelHead}>
-            <span className={`eyebrow ${s.panelTitle}`}>Kept data requests</span>
-            <div className={r.filters}>
-              {filters.map((k) => (
-                <button key={k} className={`${r.filter} ${filter === k ? r.filterOn : ''}`}
-                        onClick={() => setFilter(k)}>
-                  {k === 'all' ? 'All' : k === BEYOND ? 'Beyond scope' : k}{' '}
-                  {k === 'all' ? all.length : all.filter((x) => x.scope === k).length}
-                </button>
-              ))}
-            </div>
-          </div>
-          <SearchBox value={query} onChange={setQuery} shown={shown.length} total={all.length}
-                     placeholder="Search name, rationale, features, columns, tables or SQL" />
-          <div className={s.scroll}>
-            {items && all.length === 0 && (
-              <div className={s.empty}>No kept data requests yet - run a direction with L3 in Discover.</div>
-            )}
-            {items && all.length > 0 && shown.length === 0 && (
-              <div className={s.empty}>{query.trim() ? `No request matches “${query.trim()}”.` : 'None of this kind.'}</div>
-            )}
-            {groups.map((g) => (
-              <div key={g.run_id} className={s.group}>
-                <div className={s.groupHead}>
-                  <span className={s.groupDirection}>{g.direction}</span>
-                  <span className={s.meta}>{g.run_id}</span>
-                </div>
-                {g.items.map((x) => (
-                  <RequestRow key={x.key} item={x} open={opened === x.key}
-                              onOpen={() => setOpened(opened === x.key ? null : x.key)}
-                              onRemove={async () => { await api.deleteRequest(x.run_id, x.intent); refresh() }} />
-                ))}
-              </div>
-            ))}
-          </div>
-        </section>
-
         <div className={s.side}>
           <section className={s.card}>
             <div className={`eyebrow ${s.panelTitle}`}>For the data owners</div>
@@ -113,6 +75,44 @@ export function RequestsPage() {
               ask for the same data again.</div>
           </section>
         </div>
+
+        <section className={s.pool}>
+          <div className={s.panelHead}>
+            <span className={`eyebrow ${s.panelTitle}`}>Kept data requests</span>
+            <div className={r.filters}>
+              {filters.map((k) => (
+                <button key={k} className={`${r.filter} ${filter === k ? r.filterOn : ''}`}
+                        onClick={() => setFilter(k)}>
+                  {k === 'all' ? 'All' : k === BEYOND ? 'Beyond scope' : k}{' '}
+                  {k === 'all' ? all.length : all.filter((x) => x.scope === k).length}
+                </button>
+              ))}
+            </div>
+          </div>
+          <SearchBox value={query} onChange={setQuery} shown={shown.length} total={all.length}
+                     placeholder="Search name, rationale, features, columns, tables or SQL" />
+          <div className={`${s.scroll} ${r.list}`}>
+            {items && all.length === 0 && (
+              <div className={s.empty}>No kept data requests yet - run a direction with L3 in Discover.</div>
+            )}
+            {items && all.length > 0 && shown.length === 0 && (
+              <div className={s.empty}>{query.trim() ? `No request matches “${query.trim()}”.` : 'None of this kind.'}</div>
+            )}
+            {groups.map((g) => (
+              <div key={g.run_id} className={s.group}>
+                <div className={s.groupHead}>
+                  <span className={s.groupDirection}>{g.direction}</span>
+                  <span className={s.meta}>{g.run_id}</span>
+                </div>
+                {g.items.map((x) => (
+                  <RequestRow key={x.key} item={x} open={opened === x.key}
+                              onOpen={() => setOpened(opened === x.key ? null : x.key)}
+                              onRemove={async () => { await api.deleteRequest(x.run_id, x.intent); refresh() }} />
+                ))}
+              </div>
+            ))}
+          </div>
+        </section>
       </div>
     </div>
   )

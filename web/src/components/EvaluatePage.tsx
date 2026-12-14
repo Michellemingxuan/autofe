@@ -124,6 +124,18 @@ export function EvaluatePage({ onStarted, noModel = false }: { onStarted: (id: s
   const label = [picked.length ? plural(picked.length, 'feature') : '',
                  ready.length ? plural(ready.length, 'combination') : ''].filter(Boolean).join(' + ')
 
+  // The metrics the pool was screened on, one column each - Gini first, as Discover lists them.
+  const metrics = useMemo(() => {
+    const seen = new Set<string>()
+    for (const f of pool ?? []) {
+      const had = Object.entries(f.gains ?? {}).filter(([, g]) => g != null).map(([m]) => m)
+      if (had.length) had.forEach((m) => seen.add(m))
+      else if (f.delta != null && !f.unmeasured && !noModel) seen.add('adj_gini')
+    }
+    return [...seen].sort((a, b) => order(a) - order(b))
+  }, [pool, noModel])
+  const columns = (noModel ? 2 : 4) + metrics.length
+
   return (
     <div className={s.page}>
       <header className={s.header}>
@@ -131,61 +143,20 @@ export function EvaluatePage({ onStarted, noModel = false }: { onStarted: (id: s
         <h1 className={s.title}>Feature pool</h1>
       </header>
 
-      <div className={s.body}>
-        <section className={s.pool}>
-          <div className={s.panelHead}>
-            <span className={`eyebrow ${s.panelTitle}`}>Feature pool</span>
-            <span className={s.meta}>{pool?.length ?? 0} verified · {groups.length} directions{noModel ? '' : ' · tick, or drag into a combination'}</span>
-          </div>
-          <SearchBox value={query} onChange={setQuery} shown={shown.length} total={pool?.length ?? 0}
-                     placeholder="Search name, description, direction, source or code" />
-          <div className={s.scroll}>
-            {pool && pool.length === 0 && (
-              <div className={s.empty}>No verified features yet - run a direction in Discover.</div>
-            )}
-            {pool && pool.length > 0 && shown.length === 0 && (
-              <div className={s.empty}>No feature matches “{query.trim()}”.</div>
-            )}
-            {groups.map((g) => (
-              <div key={g.run_id} className={s.group}>
-                <div className={s.groupHead}>
-                  <span className={s.groupDirection}>{g.direction}</span>
-                  {!noModel && <button className={s.link} onClick={() => {
-                    const keys = g.features.filter((f) => !blockedBy(f)).map((f) => f.key)
-                    const all = keys.every((k) => picked.includes(k))
-                    setPicked(all ? picked.filter((k) => !keys.includes(k))
-                                  : [...picked, ...keys.filter((k) => !picked.includes(k))])
-                  }}>select all</button>}
-                </div>
-                {g.features.map((f) => (
-                  <PoolRow key={f.key} feature={f} picked={picked.includes(f.key)} labels={labels} lower={lower} noModel={noModel}
-                           open={opened === f.key}
-                           onPick={() => toggle(f.key)}
-                           onOpen={() => setOpened(opened === f.key ? null : f.key)}
-                           onRemove={async () => { await api.deleteIntent(f.run_id, f.name); refreshPool() }} />
-                ))}
-              </div>
-            ))}
-          </div>
-        </section>
-
+      <div className={`${s.body} ${noModel ? s.bodyOne : ''}`}>
         {/* No model dataset: nothing to train - the pool feeds Comparison. */}
         {!noModel && (
         <div className={s.side}>
           <section className={s.card}>
             <div className={`eyebrow ${s.panelTitle}`}>Evaluation set</div>
-            <ol className={s.howto}>
-              <li><b>Alone</b> - tick a feature in the pool: base + it, a model of its own.</li>
-              <li><b>Together</b> - drag features from the pool onto <i>New combination</i>: base + all of them,
-                one model. Drop more onto a combination to add them, and name it if you like.</li>
-              <li>Then one more model with the singles together - all of them, or only those that pass.</li>
-            </ol>
+            <div className={s.hint}>Each model is base + its features, trained on the full splits and
+              scored on test.</div>
 
             <div className={`${s.zone} ${over === 'alone' ? s.zoneOver : ''}`}
                  {...zone('alone', (k) => { if (usable(k) && !picked.includes(k)) setPicked((p) => [...p, k]) })}>
               <div className={s.zoneHead}>
                 <span className={s.zoneTitle}>Alone</span>
-                <span className={s.meta}>{picked.length ? `${picked.length} · base + each` : 'tick features in the pool'}</span>
+                <span className={s.meta}>{picked.length ? `${picked.length} models · base + each` : 'tick in the pool'}</span>
               </div>
               {picked.length > 0 && (
                 <div className={s.chips}>
@@ -206,7 +177,7 @@ export function EvaluatePage({ onStarted, noModel = false }: { onStarted: (id: s
                 <div className={s.zoneHead}>
                   <span className={s.comboName}>⊕</span>
                   <input className={s.comboInput} value={c.name} aria-label="Combination name"
-                         onChange={(e) => rename(c.id, e.target.value)} />
+                         title="Rename the combination" onChange={(e) => rename(c.id, e.target.value)} />
                   <button className={s.remove} title="Remove this combination"
                           onClick={() => setCombos((cs) => cs.filter((x) => x.id !== c.id))}>×</button>
                 </div>
@@ -226,41 +197,93 @@ export function EvaluatePage({ onStarted, noModel = false }: { onStarted: (id: s
                     ))}
                   </select>
                 </div>
-                {c.keys.length < 2 && <div className={s.hint}>Add one more feature - a combination needs two.</div>}
+                {c.keys.length < 2 && <div className={s.hint}>Add one more - a combination needs two.</div>}
               </div>
             ))}
 
             <div className={`${s.zone} ${s.newZone} ${over === 'new' ? s.zoneOver : ''}`}
-                 {...zone('new', (k) => addTo(null, k))}>
-              <span>⊕ New combination</span>
-              <span className={s.meta}>drag a feature here</span>
+                 {...zone('new', (k) => addTo(null, k))}
+                 title="Drop features here: base + all of them, one model">
+              ⊕ Together <span className={s.meta}>drag features here to combine</span>
             </div>
 
-            <div className={`${s.together} ${picked.length < 2 ? s.togetherOff : ''}`}>
-              <span>Then, one more model:</span>
+            <label className={`${s.together} ${picked.length < 2 ? s.togetherOff : ''}`}
+                   title={picked.length < 2 ? 'Needs two features alone'
+                     : 'Trained after the singles; it shows under Combinations'}>
+              <span>Plus</span>
               <select className={s.togetherSelect} value={together} disabled={picked.length < 2}
                       onChange={(e) => setTogether(e.target.value as typeof together)}>
-                <option value="all">base + all new features</option>
-                <option value="passing">base + only the features that pass</option>
-                <option value="off">none</option>
+                <option value="all">base + all the singles</option>
+                <option value="passing">base + the singles that pass</option>
+                <option value="off">nothing more</option>
               </select>
-              <span className={s.hint}>
-                {picked.length < 2 ? 'needs two features alone'
-                  : together === 'all' ? 'every feature evaluated alone, together - trained after them; it shows under Combinations'
-                  : together === 'passing' ? 'trained after the verdicts, if two or more pass; it shows under Combinations'
-                  : ''}
-              </span>
-            </div>
+            </label>
 
             {error && <div className={s.error}>{error}</div>}
-            <div className={s.hint}>Every model trains on the full splits and is scored on test; progress and
-              results open on Metrics results, the target cases on Inference results.</div>
-            <button className={s.primary} disabled={(!picked.length && !ready.length) || starting} onClick={run}>
+            <button className={s.primary} disabled={(!picked.length && !ready.length) || starting} onClick={run}
+                    title="Progress and results open on Metrics results; the target cases on Inference results">
               {starting ? 'Starting…' : label ? `Evaluate ${label}${withTogether ? (together === 'all' ? ' + all together' : ' + the passing together') : ''}` : 'Evaluate'}
             </button>
           </section>
         </div>
         )}
+
+        <section className={s.pool}>
+          <div className={s.panelHead}>
+            <span className={`eyebrow ${s.panelTitle}`}>Feature pool</span>
+            <span className={s.meta}>{pool?.length ?? 0} verified · {groups.length} directions{noModel ? '' : ' · tick, or drag a row into the evaluation set'}</span>
+          </div>
+          <SearchBox value={query} onChange={setQuery} shown={shown.length} total={pool?.length ?? 0}
+                     placeholder="Search name, description, direction, source or code" />
+          <div className={s.scroll}>
+            {pool && pool.length === 0 && (
+              <div className={s.empty}>No verified features yet - run a direction in Discover.</div>
+            )}
+            {pool && pool.length > 0 && shown.length === 0 && (
+              <div className={s.empty}>No feature matches “{query.trim()}”.</div>
+            )}
+            {shown.length > 0 && (
+              <table className={s.table}>
+                <thead>
+                  <tr>
+                    {!noModel && <th className={s.tick} />}
+                    <th>Feature</th>
+                    <th className={s.num}>Level</th>
+                    {metrics.map((m) => (
+                      <th key={m} className={s.num} title="Its gain over base on the screen sample">
+                        {labels[m] ?? m} Δ</th>
+                    ))}
+                    {!noModel && <th>Evaluated</th>}
+                  </tr>
+                </thead>
+                {groups.map((g) => (
+                  <tbody key={g.run_id}>
+                    <tr className={s.groupRow}>
+                      <td colSpan={columns}>
+                        <span className={s.groupDirection}>{g.direction}</span>
+                        <span className={s.meta}> · {g.features.length}</span>
+                        {!noModel && <button className={s.link} onClick={() => {
+                          const keys = g.features.filter((f) => !blockedBy(f)).map((f) => f.key)
+                          const all = keys.every((k) => picked.includes(k))
+                          setPicked(all ? picked.filter((k) => !keys.includes(k))
+                                        : [...picked, ...keys.filter((k) => !picked.includes(k))])
+                        }}>select all</button>}
+                      </td>
+                    </tr>
+                    {g.features.map((f) => (
+                      <PoolRow key={f.key} feature={f} picked={picked.includes(f.key)} metrics={metrics}
+                               lower={lower} noModel={noModel} columns={columns}
+                               open={opened === f.key}
+                               onPick={() => toggle(f.key)}
+                               onOpen={() => setOpened(opened === f.key ? null : f.key)}
+                               onRemove={async () => { await api.deleteIntent(f.run_id, f.name); refreshPool() }} />
+                    ))}
+                  </tbody>
+                ))}
+              </table>
+            )}
+          </div>
+        </section>
       </div>
     </div>
   )
@@ -296,93 +319,88 @@ function blockedBy(f: PoolFeature): string {
   return ''
 }
 
-/** A feature's screen gains, labelled: each metric its run screened on - shown as
- *  the change, red when worse (an error or a deviation is better when it falls); a
- *  run from before they were kept, Gini. */
-function ScreenGains({ f, labels, lower }: { f: PoolFeature; labels: Record<string, string>; lower: Set<string> }) {
-  const first = (m: string) => (m === 'adj_gini' ? 0 : m === 'capture' ? 1 : 2)     // as Discover lists them
-  const gains = (Object.entries(f.gains ?? {}).filter(([, g]) => g != null) as [string, number][])
-    .sort(([a], [b]) => first(a) - first(b))
-  // Nothing measured (a no-model use case screens nothing): no gains to show.
-  if (!gains.length && f.delta == null) return null
-  const shown: [string, number][] = gains.length ? gains : [['adj_gini', f.delta]]
-  return (
-    <span className={s.gains} title="Its gain over base on the screen sample, on each metric its run screened on">
-      {shown.map(([m, g]) => (
-        <span key={m} className={`${s.delta} ${g < 0 ? s.deltaBad : ''}`}>
-          {labels[m] ?? m} Δ {metricChange(m, change(g, !lower.has(m)))}</span>
-      ))}
-    </span>
-  )
+// The metric columns' order, as Discover lists them.
+const order = (m: string) => (m === 'adj_gini' ? 0 : m === 'capture' ? 1 : 2)
+
+/** A feature's screen gain on one metric: the plain change, green when it improves
+ *  (an error or a deviation improves when it falls). A run from before gains were
+ *  kept has Gini only. */
+function Gain({ f, metric, lower }: { f: PoolFeature; metric: string; lower: Set<string> }) {
+  const kept = Object.values(f.gains ?? {}).some((g) => g != null)
+  const g = kept ? f.gains?.[metric] : metric === 'adj_gini' ? f.delta : null
+  if (g == null) return <span className={s.none}>–</span>
+  return <span className={`${s.delta} ${g < 0 ? s.deltaBad : ''}`}>{metricChange(metric, change(g, !lower.has(metric)))}</span>
 }
 
-function PoolRow({ feature: f, picked, open, onPick, onOpen, onRemove, labels, lower, noModel = false }: {
-  feature: PoolFeature; picked: boolean; open: boolean; labels: Record<string, string>; lower: Set<string>; noModel?: boolean
+function PoolRow({ feature: f, picked, open, onPick, onOpen, onRemove, metrics, lower, columns, noModel = false }: {
+  feature: PoolFeature; picked: boolean; open: boolean; metrics: string[]; lower: Set<string>
+  columns: number; noModel?: boolean
   onPick: () => void; onOpen: () => void; onRemove: () => Promise<void>
 }) {
   const blocked = blockedBy(f)
   return (
-    <div className={`${s.feature} ${picked ? s.on : ''} ${open ? s.featureOpen : ''}`}
-         draggable={!blocked} onDragStart={startDrag(f.key)}>
-      <div className={s.featureRow}>
+    <>
+      <tr className={`${s.row} ${picked ? s.on : ''} ${open ? s.rowOpen : ''}`}
+          draggable={!blocked} onDragStart={startDrag(f.key)}>
         {!noModel && (
-          <input type="checkbox" checked={picked} onChange={onPick} disabled={!!blocked}
-                 title={blocked || 'select for evaluation'} />
+          <td className={s.tick}>
+            <input type="checkbox" checked={picked} onChange={onPick} disabled={!!blocked}
+                   title={blocked || 'Evaluate alone: base + it'} />
+          </td>
         )}
-        <button className={s.featureBody} onClick={onOpen}>
-          <span className={s.featureTop}>
-            <span className={s.chev}>{open ? '▾' : '▸'}</span>
-            <span className={s.name}>{f.name}</span>
-            <span className={s.level}>{f.level}</span>
-            {f.unmeasured
-              ? <span className={s.unmeasured} title="Constant on the screen sample - what it flags is rare there. Only an evaluation on the full data can judge it.">unmeasured on sample</span>
-              : <ScreenGains f={f} labels={labels} lower={lower} />}
-          </span>
-          <span className={s.desc}>{f.description}</span>
-          {f.sources.length > 0 && <span className={s.sources}>{f.sources.join(' + ')}</span>}
-          {blocked && <span className={s.missing}>{blocked}</span>}
-          {!noModel && <Evaluated status={f.evaluation} />}
-        </button>
-      </div>
+        <td className={s.featureCell} onClick={onOpen} title="Show the script">
+          <div className={s.name}><span className={s.chev}>{open ? '▾' : '▸'}</span>{f.name}</div>
+          <div className={s.desc}>{f.description}</div>
+          {f.sources.length > 0 && <div className={s.sources}>{f.sources.join(' + ')}</div>}
+          {blocked && <div className={s.missing}>{blocked}</div>}
+          {!!f.evaluation?.combinations.length && (
+            <div className={s.evalCombo}>in {f.evaluation.combinations.map((c) =>
+              `⊕ ${AUTO_COMBO[c.name] ?? c.name} (${c.members.join(' + ')})`).join(', ')}</div>
+          )}
+        </td>
+        <td className={s.num}><span className={s.level}>{f.level}</span></td>
+        {f.unmeasured && metrics.length > 0
+          ? <td colSpan={metrics.length} className={s.num}>
+              <span className={s.unmeasured} title="Constant on the screen sample - what it flags is rare there. Only an evaluation on the full data can judge it.">unmeasured on sample</span>
+            </td>
+          : metrics.map((m) => <td key={m} className={s.num}><Gain f={f} metric={m} lower={lower} /></td>)}
+        {!noModel && <td className={s.evalCell}><Evaluated status={f.evaluation} /></td>}
+      </tr>
       {open && (
-        <div className={s.disclosure}>
-          <div className={s.disclosureHead}>
-            <span>feature script · {f.key}</span>
-            <ConfirmButton label="Remove from pool" confirm="Remove this intent?" onConfirm={onRemove} />
-          </div>
-          <pre className={s.code}>{f.code}</pre>
-          {Object.entries(f.linkage).map(([source, code]) => (
-            <details key={source} className={s.linkage}>
-              <summary>linkage used for {source}</summary>
-              <pre className={s.code}>{code}</pre>
-            </details>
-          ))}
-        </div>
+        <tr className={s.disclosureRow}>
+          <td colSpan={columns}>
+            <div className={s.disclosure}>
+              <div className={s.disclosureHead}>
+                <span>feature script · {f.key}</span>
+                <ConfirmButton label="Remove from pool" confirm="Remove this intent?" onConfirm={onRemove} />
+              </div>
+              <pre className={s.code}>{f.code}</pre>
+              {Object.entries(f.linkage).map(([source, code]) => (
+                <details key={source} className={s.linkage}>
+                  <summary>linkage used for {source}</summary>
+                  <pre className={s.code}>{code}</pre>
+                </details>
+              ))}
+            </div>
+          </td>
+        </tr>
       )}
-    </div>
+    </>
   )
 }
 
 // The combinations an evaluation adds itself, by what they hold.
 const AUTO_COMBO: Record<string, string> = { all_new: 'all new features', all_passing: 'every passing feature' }
 
-/** What evaluations made of a pool feature: alone - its verdict, or why it was not
- *  trained - and the combinations it was in. */
+/** What the latest evaluation alone made of a pool feature: its verdict, or why it
+ *  was not trained. */
 function Evaluated({ status }: { status?: PoolFeature['evaluation'] }) {
-  if (!status) return <span className={s.notYet}>not evaluated yet</span>
-  const one = status.single
-  return (
-    <span className={s.evalLine}>
-      {one && (one.trained === false
-        ? <span className={`${s.evalTag} ${s.evalDropped}`} title={one.not_trained ?? undefined}>
-            {one.not_trained?.startsWith('training failed') ? 'training failed' : 'dropped before modelling'}</span>
-        : <span className={`${s.evalTag} ${one.verdict === 'PASS' ? s.evalPass : s.evalFail}`}
-                title={one.reason || undefined}>
-            evaluated · {one.verdict ?? '–'}{one.gini_gain != null ? ` · test Δ Gini ${points(one.gini_gain)}` : ''}</span>)}
-      {status.combinations.length > 0 && (
-        <span className={s.evalCombo}>in {status.combinations.map((c) =>
-          `⊕ ${AUTO_COMBO[c.name] ?? c.name} (${c.members.join(' + ')})`).join(', ')}</span>
-      )}
-    </span>
-  )
+  const one = status?.single
+  if (!one) return <span className={s.notYet}>not yet</span>
+  return one.trained === false
+    ? <span className={`${s.evalTag} ${s.evalDropped}`} title={one.not_trained ?? undefined}>
+        {one.not_trained?.startsWith('training failed') ? 'training failed' : 'dropped'}</span>
+    : <span className={`${s.evalTag} ${one.verdict === 'PASS' ? s.evalPass : s.evalFail}`}
+            title={[one.reason, one.gini_gain != null ? `test Δ Gini ${points(one.gini_gain)}` : ''].filter(Boolean).join(' · ') || undefined}>
+        {one.verdict ?? '–'}{one.gini_gain != null ? ` ${points(one.gini_gain)}` : ''}</span>
 }

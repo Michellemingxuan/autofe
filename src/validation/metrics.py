@@ -8,7 +8,7 @@ degenerate inputs (empty frame, zero actual total) return NaN instead of raising
 from __future__ import annotations
 
 import math
-from typing import Dict, Sequence
+from typing import Dict, Optional, Sequence
 
 import numpy as np
 import pandas as pd
@@ -186,25 +186,34 @@ def _aida(fn: str, df: pd.DataFrame, true_col: str, pred_col: str) -> dict:
     return getattr(aida, fn)(data=df, label=true_col, score=pred_col, **_AIDA)
 
 
-def _key(out: dict, key: str) -> float:
-    if key not in out:                       # say what the result holds instead
-        raise KeyError(f"{key} is not in aida_ml_metrics' result: {sorted(out)}")
-    return float(out[key])
+def _key(out: dict, entry: str, column: Optional[str] = None) -> float:
+    """``out[entry]``: a number, or (accuracy) a one-row frame read at ``column``."""
+    if entry not in out:                     # say what the result holds instead
+        raise KeyError(f"{entry} is not in aida_ml_metrics' result: {sorted(out)}")
+    value = out[entry]
+    if isinstance(value, pd.DataFrame):
+        column = column or entry
+        if column not in value.columns:
+            raise KeyError(f"{column} is not in aida_ml_metrics' {entry}: {list(value.columns)}")
+        return float(value[column].iloc[0])
+    return float(value)
 
 
 @metric("aida_gini", label="Gini (aida)", families=["ugboost"],
         help="aida_ml_metrics regression Gini: 10 uniform-population bins")
 def _aida_gini(df, true_col, pred_col):
-    return _key(_aida("gini", df, true_col, pred_col), "gini")
+    # aida gives Gini and accuracy in percent (92.1) but the deviation as a fraction
+    # (0.08); every rate here is a fraction, as adj_gini is.
+    return _key(_aida("gini", df, true_col, pred_col), "gini") / 100
 
 
 @metric("aida_accuracy", label="Accuracy (aida)", families=["ugboost"],
         help="aida_ml_metrics regression accuracy: 10 uniform-population bins")
 def _aida_accuracy(df, true_col, pred_col):
-    return _key(_aida("accuracy", df, true_col, pred_col), "accuracy")
+    return _key(_aida("accuracy", df, true_col, pred_col), "accuracy") / 100
 
 
 @metric("aida_accuracy_deviation", label="Accuracy deviation (aida)", families=["ugboost"],
         higher_is_better=False, help="aida_ml_metrics regression accuracy's deviation - lower is better")
 def _aida_accuracy_deviation(df, true_col, pred_col):
-    return _key(_aida("accuracy", df, true_col, pred_col), "aida_accuracy_deviation")
+    return _key(_aida("accuracy", df, true_col, pred_col), "accuracy", "accuracy_deviation")
