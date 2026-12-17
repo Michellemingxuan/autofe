@@ -1,0 +1,155 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1606 850" font-family="-apple-system, 'SF Pro Display', 'SF Pro Text', ui-sans-serif, 'Segoe UI', system-ui, Helvetica, sans-serif">
+<defs><filter id="soft" x="-20%" y="-30%" width="140%" height="170%"><feGaussianBlur in="SourceAlpha" stdDeviation="8"/><feOffset dy="5"/><feComponentTransfer><feFuncA type="linear" slope="0.07"/></feComponentTransfer><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter><marker id="m-p" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="13" markerHeight="13" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7A5AA8"/></marker><marker id="m-g" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="13" markerHeight="13" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3F7D5A"/></marker><marker id="m-b" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="13" markerHeight="13" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3D6BA8"/></marker><marker id="m-a" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="13" markerHeight="13" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#A0782E"/></marker><marker id="m-gray" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="13" markerHeight="13" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#A9A194"/></marker><marker id="m-pl" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="13" markerHeight="13" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4A3B69"/></marker></defs>
+<rect width="1606" height="850" fill="#FAF9F5"/>
+<g filter="url(#soft)"><rect x="36" y="150" width="250" height="236" rx="22" fill="#F5EDDF"/></g>
+<g transform="translate(157.0,268)"><rect x="-38" y="-82" width="54" height="68" rx="6" fill="#FFFFFF" stroke="#A0782E" stroke-width="1.6"/><rect x="-30" y="-74" width="54" height="68" rx="6" fill="#FFFFFF" stroke="#A0782E" stroke-width="1.6"/><rect x="-22" y="-66" width="54" height="68" rx="6" fill="#FFFFFF" stroke="#A0782E" stroke-width="1.6"/><line x1="-12" y1="-50" x2="22" y2="-50" stroke="#D9C7A3" stroke-width="2"/><line x1="-12" y1="-40" x2="22" y2="-40" stroke="#D9C7A3" stroke-width="2"/><line x1="-12" y1="-30" x2="22" y2="-30" stroke="#D9C7A3" stroke-width="2"/><line x1="-12" y1="-20" x2="22" y2="-20" stroke="#D9C7A3" stroke-width="2"/><circle cx="30" cy="-28" r="15" fill="#F5EDDF" stroke="#A0782E" stroke-width="3"/><line x1="41" y1="-17" x2="54" y2="-4" stroke="#A0782E" stroke-width="4.5" stroke-linecap="round"/></g>
+<text x="161.0" y="310" font-size="20" font-weight="700" fill="#5E4718" text-anchor="middle" >Case reviews</text>
+<text x="161.0" y="338" font-size="14" font-weight="400" fill="#5E4718" text-anchor="middle" opacity="0.8">individual cases,</text>
+<text x="161.0" y="357" font-size="14" font-weight="400" fill="#5E4718" text-anchor="middle" opacity="0.8">scanned into case files</text>
+<g filter="url(#soft)"><rect x="36" y="520" width="250" height="236" rx="22" fill="#DCE7F4"/></g>
+<g transform="translate(157.0,638)"><path d="M-46,-92 V-22 H50" stroke="#3D6BA8" stroke-width="2" fill="none"/><rect x="-36" y="-48" width="14" height="26" rx="3" fill="#A9C0DF"/><rect x="-14" y="-62" width="14" height="40" rx="3" fill="#A9C0DF"/><rect x="8" y="-56" width="14" height="34" rx="3" fill="#A9C0DF"/><rect x="30" y="-80" width="14" height="58" rx="3" fill="#3D6BA8"/><circle cx="44" cy="-88" r="13" fill="#3F7D5A"/><path d="M38,-88 l4,4 l8,-8" stroke="#FFFFFF" stroke-width="2.4" fill="none" stroke-linecap="round"/></g>
+<text x="161.0" y="680" font-size="20" font-weight="700" fill="#1F3A5F" text-anchor="middle" >Experiment results</text>
+<text x="161.0" y="708" font-size="14" font-weight="400" fill="#1F3A5F" text-anchor="middle" opacity="0.8">every run and evaluation:</text>
+<text x="161.0" y="727" font-size="14" font-weight="400" fill="#1F3A5F" text-anchor="middle" opacity="0.8">what held up, and why</text>
+<rect x="526" y="40" width="660" height="770" rx="28" fill="#F3EFF9" stroke="#E2DAEE"/>
+<g fill="none" stroke="#7A5AA8" stroke-width="2" transform="translate(554,64)"><path d="M0,3 C8,0 15,1 19,5 V27 C15,23 8,22 0,25 Z"/><path d="M38,3 C30,0 23,1 19,5 V27 C23,23 30,22 38,25 Z"/></g>
+<text x="606" y="88" font-size="16" font-weight="700" fill="#7A5AA8" text-anchor="start" letter-spacing="2.6">THE WIKI</text>
+<text x="1158" y="88" font-size="13" font-weight="500" fill="#8A7AA6" text-anchor="end" >markdown · git-versioned</text>
+<g filter="url(#soft)"><rect x="548" y="114" width="616" height="430" rx="18" fill="#FFFFFF"/></g>
+<path d="M548,132 a18,18 0 0 1 18,-18 H1146 a18,18 0 0 1 18,18 V164 H548 Z" fill="#F7F5FA"/>
+<line x1="548" y1="164" x2="1164" y2="164" stroke="#ECE7F3"/>
+<text x="572" y="146" font-size="17" font-weight="700" fill="#1D1D1F" text-anchor="start" >Domains</text>
+<text x="1140" y="146" font-size="13" font-weight="400" fill="#6E6E73" text-anchor="end" >knowledge, from cases</text>
+<path d="M578,186.0 h6 l2,2.5 h9 v10.5 h-17 z" fill="#7A5AA8" fill-opacity="0.16" stroke="#7A5AA8" stroke-width="1.4" stroke-linejoin="round"/>
+<text x="603" y="196.5" font-size="13.5" font-weight="600" fill="#1D1D1F" text-anchor="start" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">domains/</text>
+<path d="M587,202.0 V217.5 H596" stroke="#DAD5E3" stroke-width="1.1" fill="none"/>
+<path d="M600,211.5 h6 l2,2.5 h9 v10.5 h-17 z" fill="#7A5AA8" fill-opacity="0.16" stroke="#7A5AA8" stroke-width="1.4" stroke-linejoin="round"/>
+<text x="625" y="222.0" font-size="13.5" font-weight="600" fill="#1D1D1F" text-anchor="start" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">credit_risk/</text>
+<rect x="564" y="230.0" width="586" height="24.5" rx="7" fill="#F6F3FA"/>
+<path d="M609,227.5 V243.0 H618" stroke="#DAD5E3" stroke-width="1.1" fill="none"/>
+<path d="M622,237.0 h6 l2,2.5 h9 v10.5 h-17 z" fill="#7A5AA8" fill-opacity="0.16" stroke="#7A5AA8" stroke-width="1.4" stroke-linejoin="round"/>
+<text x="647" y="247.5" font-size="13.5" font-weight="600" fill="#1D1D1F" text-anchor="start" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">pot_us_sbs/</text>
+<rect x="1097.6" y="232.0" width="44.4" height="20" rx="10" fill="#EDE9F3"/>
+<text x="1119.8" y="246.5" font-size="11" font-weight="700" fill="#7A5AA8" text-anchor="middle" letter-spacing="0.4">HOME</text>
+<path d="M631,253.0 V268.5 H640" stroke="#DAD5E3" stroke-width="1.1" fill="none"/>
+<path d="M647,260.5 h8 l4,4 v12 h-12 z" fill="#FFFFFF" stroke="#3F7D5A" stroke-width="1.4" stroke-linejoin="round"/><path d="M650,268.5 h6 M650,272.0 h6" stroke="#3F7D5A" stroke-width="1.1"/>
+<text x="669" y="273.0" font-size="13.5" font-weight="400" fill="#1D1D1F" text-anchor="start" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">balance_drivers.md</text>
+<rect x="1090.0" y="257.5" width="52.0" height="20" rx="10" fill="#E3EFE6"/>
+<text x="1116.0" y="272.0" font-size="11" font-weight="700" fill="#3F7D5A" text-anchor="middle" letter-spacing="0.4">TOPIC</text>
+<path d="M631,278.5 V294.0 H640" stroke="#DAD5E3" stroke-width="1.1" fill="none"/>
+<path d="M644,288.0 h6 l2,2.5 h9 v10.5 h-17 z" fill="#A0782E" fill-opacity="0.16" stroke="#A0782E" stroke-width="1.4" stroke-linejoin="round"/>
+<text x="669" y="298.5" font-size="13.5" font-weight="600" fill="#1D1D1F" text-anchor="start" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">cases/</text>
+<path d="M609,304.0 V319.5 H618" stroke="#DAD5E3" stroke-width="1.1" fill="none"/>
+<path d="M622,313.5 h6 l2,2.5 h9 v10.5 h-17 z" fill="#3D6BA8" fill-opacity="0.16" stroke="#3D6BA8" stroke-width="1.4" stroke-linejoin="round"/>
+<text x="647" y="324.0" font-size="13.5" font-weight="600" fill="#1D1D1F" text-anchor="start" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">cdss_us_sbs/</text>
+<path d="M631,329.5 V345.0 H640" stroke="#DAD5E3" stroke-width="1.1" fill="none"/>
+<path d="M647,337.0 h8 l4,4 v12 h-12 z" fill="#FFFFFF" stroke="#3F7D5A" stroke-width="1.4" stroke-linejoin="round"/><path d="M650,345.0 h6 M650,348.5 h6" stroke="#3F7D5A" stroke-width="1.1"/>
+<text x="669" y="349.5" font-size="13.5" font-weight="400" fill="#1D1D1F" text-anchor="start" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">payment_behaviour.md</text>
+<rect x="1090.0" y="334.0" width="52.0" height="20" rx="10" fill="#E3EFE6"/>
+<text x="1116.0" y="348.5" font-size="11" font-weight="700" fill="#3F7D5A" text-anchor="middle" letter-spacing="0.4">TOPIC</text>
+<rect x="564" y="357.5" width="586" height="24.5" rx="7" fill="#EEF3FA" stroke="#3D6BA8" stroke-width="1.2" stroke-dasharray="4,3"/>
+<path d="M653,355.0 V370.5 H662" stroke="#DAD5E3" stroke-width="1.1" fill="none"/>
+<circle cx="672" cy="370.5" r="3" fill="#3F7D5A"/>
+<text x="684" y="375.0" font-size="12.5" font-weight="700" fill="#2C5B41" text-anchor="start" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">kp-0042</text>
+<text x="752" y="375.0" font-size="13" font-weight="600" fill="#1D1D1F" text-anchor="start" >Minimum-pay slide</text>
+<rect x="1090.0" y="359.5" width="52.0" height="20" rx="10" fill="#E3ECF7"/>
+<text x="1116.0" y="374.0" font-size="11" font-weight="700" fill="#3D6BA8" text-anchor="middle" letter-spacing="0.4">POINT</text>
+<path d="M631,380.5 V396.0 H640" stroke="#DAD5E3" stroke-width="1.1" fill="none"/>
+<path d="M644,390.0 h6 l2,2.5 h9 v10.5 h-17 z" fill="#A0782E" fill-opacity="0.16" stroke="#A0782E" stroke-width="1.4" stroke-linejoin="round"/>
+<text x="669" y="400.5" font-size="13.5" font-weight="600" fill="#1D1D1F" text-anchor="start" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">cases/</text>
+<path d="M653,406.0 V421.5 H662" stroke="#DAD5E3" stroke-width="1.1" fill="none"/>
+<path d="M669,413.5 h8 l4,4 v12 h-12 z" fill="#FFFFFF" stroke="#A0782E" stroke-width="1.4" stroke-linejoin="round"/><path d="M672,421.5 h6 M672,425.0 h6" stroke="#A0782E" stroke-width="1.1"/>
+<text x="691" y="426.0" font-size="13.5" font-weight="400" fill="#1D1D1F" text-anchor="start" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">CR-30412.md</text>
+<rect x="1097.6" y="410.5" width="44.4" height="20" rx="10" fill="#F5EDDF"/>
+<text x="1119.8" y="425.0" font-size="11" font-weight="700" fill="#A0782E" text-anchor="middle" letter-spacing="0.4">CASE</text>
+<path d="M653,431.5 V447.0 H662" stroke="#DAD5E3" stroke-width="1.1" fill="none"/>
+<path d="M669,439.0 h8 l4,4 v12 h-12 z" fill="#FFFFFF" stroke="#A0782E" stroke-width="1.4" stroke-linejoin="round"/><path d="M672,447.0 h6 M672,450.5 h6" stroke="#A0782E" stroke-width="1.1"/>
+<text x="691" y="451.5" font-size="13.5" font-weight="400" fill="#1D1D1F" text-anchor="start" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">summary.md</text>
+<rect x="1074.8" y="436.0" width="67.19999999999999" height="20" rx="10" fill="#F5EDDF"/>
+<text x="1108.4" y="450.5" font-size="11" font-weight="700" fill="#A0782E" text-anchor="middle" letter-spacing="0.4">SUMMARY</text>
+<path d="M587,457.0 V472.5 H596" stroke="#DAD5E3" stroke-width="1.1" fill="none"/>
+<path d="M600,466.5 h6 l2,2.5 h9 v10.5 h-17 z" fill="#7A5AA8" fill-opacity="0.16" stroke="#7A5AA8" stroke-width="1.4" stroke-linejoin="round"/>
+<text x="625" y="477.0" font-size="13.5" font-weight="600" fill="#1D1D1F" text-anchor="start" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">fraud/</text>
+<path d="M587,482.5 V498.0 H596" stroke="#DAD5E3" stroke-width="1.1" fill="none"/>
+<path d="M600,492.0 h6 l2,2.5 h9 v10.5 h-17 z" fill="#7A5AA8" fill-opacity="0.16" stroke="#7A5AA8" stroke-width="1.4" stroke-linejoin="round"/>
+<text x="625" y="502.5" font-size="13.5" font-weight="600" fill="#1D1D1F" text-anchor="start" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">underwriting/</text>
+<path d="M587,508.0 V523.5 H596" stroke="#DAD5E3" stroke-width="1.1" fill="none"/>
+<path d="M600,517.5 h6 l2,2.5 h9 v10.5 h-17 z" fill="#7A5AA8" fill-opacity="0.16" stroke="#7A5AA8" stroke-width="1.4" stroke-linejoin="round"/>
+<text x="625" y="528.0" font-size="13.5" font-weight="600" fill="#1D1D1F" text-anchor="start" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">marketing/</text>
+<g filter="url(#soft)"><rect x="548" y="562" width="616" height="226" rx="18" fill="#FFFFFF"/></g>
+<path d="M548,580 a18,18 0 0 1 18,-18 H1146 a18,18 0 0 1 18,18 V612 H548 Z" fill="#F7F5FA"/>
+<line x1="548" y1="612" x2="1164" y2="612" stroke="#ECE7F3"/>
+<text x="572" y="594" font-size="17" font-weight="700" fill="#1D1D1F" text-anchor="start" >Experiments</text>
+<text x="1140" y="594" font-size="13" font-weight="400" fill="#6E6E73" text-anchor="end" >experience, from runs</text>
+<path d="M578,634.0 h6 l2,2.5 h9 v10.5 h-17 z" fill="#3D6BA8" fill-opacity="0.16" stroke="#3D6BA8" stroke-width="1.4" stroke-linejoin="round"/>
+<text x="603" y="644.5" font-size="13.5" font-weight="600" fill="#1D1D1F" text-anchor="start" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">experiments/</text>
+<path d="M587,650.0 V665.5 H596" stroke="#DAD5E3" stroke-width="1.1" fill="none"/>
+<path d="M600,659.5 h6 l2,2.5 h9 v10.5 h-17 z" fill="#3D6BA8" fill-opacity="0.16" stroke="#3D6BA8" stroke-width="1.4" stroke-linejoin="round"/>
+<text x="625" y="670.0" font-size="13.5" font-weight="600" fill="#1D1D1F" text-anchor="start" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">pot_us_sbs/</text>
+<rect x="1059.6" y="654.5" width="82.39999999999999" height="20" rx="10" fill="#E3ECF7"/>
+<text x="1100.8" y="669.0" font-size="11" font-weight="700" fill="#3D6BA8" text-anchor="middle" letter-spacing="0.4">PER MODEL</text>
+<path d="M609,675.5 V691.0 H618" stroke="#DAD5E3" stroke-width="1.1" fill="none"/>
+<path d="M625,683.0 h8 l4,4 v12 h-12 z" fill="#FFFFFF" stroke="#3D6BA8" stroke-width="1.4" stroke-linejoin="round"/><path d="M628,691.0 h6 M628,694.5 h6" stroke="#3D6BA8" stroke-width="1.1"/>
+<text x="647" y="695.5" font-size="13.5" font-weight="400" fill="#1D1D1F" text-anchor="start" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">run_1204.md</text>
+<rect x="1105.2" y="680.0" width="36.8" height="20" rx="10" fill="#E3ECF7"/>
+<text x="1123.6" y="694.5" font-size="11" font-weight="700" fill="#3D6BA8" text-anchor="middle" letter-spacing="0.4">RUN</text>
+<path d="M609,701.0 V716.5 H618" stroke="#DAD5E3" stroke-width="1.1" fill="none"/>
+<path d="M625,708.5 h8 l4,4 v12 h-12 z" fill="#FFFFFF" stroke="#3D6BA8" stroke-width="1.4" stroke-linejoin="round"/><path d="M628,716.5 h6 M628,720.0 h6" stroke="#3D6BA8" stroke-width="1.1"/>
+<text x="647" y="721.0" font-size="13.5" font-weight="400" fill="#1D1D1F" text-anchor="start" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">lessons.md</text>
+<rect x="1074.8" y="705.5" width="67.19999999999999" height="20" rx="10" fill="#E3ECF7"/>
+<text x="1108.4" y="720.0" font-size="11" font-weight="700" fill="#3D6BA8" text-anchor="middle" letter-spacing="0.4">LESSONS</text>
+<path d="M587,726.5 V742.0 H596" stroke="#DAD5E3" stroke-width="1.1" fill="none"/>
+<path d="M600,736.0 h6 l2,2.5 h9 v10.5 h-17 z" fill="#3D6BA8" fill-opacity="0.16" stroke="#3D6BA8" stroke-width="1.4" stroke-linejoin="round"/>
+<text x="625" y="746.5" font-size="13.5" font-weight="600" fill="#1D1D1F" text-anchor="start" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">cdss_us_sbs/</text>
+<line x1="290" y1="268" x2="518" y2="268" stroke="#3F7D5A" stroke-width="2.6" marker-end="url(#m-g)"/>
+<g filter="url(#soft)"><rect x="306" y="216" width="200" height="104" rx="16" fill="#F1F7F2" stroke="#3F7D5A" stroke-width="1.4"/></g>
+<text x="406.0" y="246" font-size="15" font-weight="800" fill="#3F7D5A" text-anchor="middle" >ACE-style update</text>
+<text x="406.0" y="272" font-size="12.5" font-weight="500" fill="#6E6E73" text-anchor="middle" >+ add   ✎ refine</text>
+<text x="406.0" y="292" font-size="12.5" font-weight="500" fill="#6E6E73" text-anchor="middle" >⇄ merge   − remove</text>
+<text x="406.0" y="312" font-size="12.5" font-weight="500" fill="#6E6E73" text-anchor="middle" >points, never rewrites</text>
+<line x1="290" y1="638" x2="518" y2="638" stroke="#3D6BA8" stroke-width="2.6" marker-end="url(#m-b)"/>
+<g filter="url(#soft)"><rect x="306" y="586" width="200" height="104" rx="16" fill="#EEF3FA" stroke="#3D6BA8" stroke-width="1.4"/></g>
+<text x="406.0" y="616" font-size="15" font-weight="800" fill="#3D6BA8" text-anchor="middle" >Reflection</text>
+<text x="406.0" y="642" font-size="12.5" font-weight="500" fill="#6E6E73" text-anchor="middle" >a page per run,</text>
+<text x="406.0" y="662" font-size="12.5" font-weight="500" fill="#6E6E73" text-anchor="middle" >lessons carried forward</text>
+<g filter="url(#soft)"><rect x="1250" y="40" width="320" height="132" rx="22" fill="#DCE7F4"/></g>
+<circle cx="1290" cy="80" r="16" fill="#3D6BA8"/><path d="M1290,69 L1296,84 L1290,81 L1284,84 Z" fill="#FFFFFF"/>
+<text x="1316" y="85" font-size="13" font-weight="700" fill="#3D6BA8" text-anchor="start" letter-spacing="2.6">DIRECTION</text>
+<text x="1548" y="85" font-size="12.5" font-weight="600" fill="#3D5A80" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">pot_us_sbs</text>
+<text x="1274" y="128" font-size="17.5" font-weight="700" fill="#1F3A5F" text-anchor="start" >Find who will lean on their line.</text>
+<text x="1274" y="152" font-size="13" font-weight="400" fill="#3D5A80" text-anchor="start" >by the analyst, or from the wiki</text>
+<line x1="1410.0" y1="176" x2="1410.0" y2="198" stroke="#3D6BA8" stroke-width="2.4" marker-end="url(#m-b)"/>
+<g filter="url(#soft)"><rect x="1250" y="204" width="320" height="606" rx="22" fill="#FFFFFF"/></g>
+<text x="1274" y="242" font-size="14" font-weight="700" fill="#7A5AA8" text-anchor="start" letter-spacing="2.6">IDEATION</text>
+<rect x="1270" y="260" width="280" height="68" rx="14" fill="#F3EFF9"/>
+<g fill="none" stroke="#7A5AA8" stroke-width="2.2"><circle cx="1294" cy="286" r="8"/><line x1="1300" y1="292" x2="1307" y2="299" stroke-linecap="round"/></g>
+<text x="1318" y="291" font-size="16" font-weight="700" fill="#4A3B69" text-anchor="start" >Retrieve from the wiki</text>
+<text x="1286" y="314" font-size="13" font-weight="400" fill="#6E6E73" text-anchor="start" >by each engine's reach</text>
+<line x1="1410.0" y1="332" x2="1410.0" y2="350" stroke="#7A5AA8" stroke-width="2" marker-end="url(#m-p)"/>
+<rect x="1270" y="356" width="280" height="36" rx="10" fill="#F7F5FA"/>
+<text x="1286" y="379" font-size="14" font-weight="600" fill="#1D1D1F" text-anchor="start" >Mechanism</text>
+<text x="1534" y="379" font-size="12.5" font-weight="600" fill="#7A5AA8" text-anchor="end" >this use case</text>
+<rect x="1270" y="399" width="280" height="36" rx="10" fill="#F7F5FA"/>
+<text x="1286" y="422" font-size="14" font-weight="600" fill="#1D1D1F" text-anchor="start" >Contrastive</text>
+<text x="1534" y="422" font-size="12.5" font-weight="600" fill="#7A5AA8" text-anchor="end" >its cases</text>
+<rect x="1270" y="442" width="280" height="36" rx="10" fill="#E3ECF7" stroke="#3D6BA8" stroke-width="1.5" stroke-dasharray="5,3"/>
+<text x="1286" y="465" font-size="14" font-weight="700" fill="#1F3A5F" text-anchor="start" >Analogy</text>
+<text x="1534" y="465" font-size="12.5" font-weight="600" fill="#3D6BA8" text-anchor="end" >other use cases</text>
+<rect x="1270" y="485" width="280" height="36" rx="10" fill="#F7F5FA"/>
+<text x="1286" y="508" font-size="14" font-weight="600" fill="#1D1D1F" text-anchor="start" >Morphological</text>
+<text x="1534" y="508" font-size="12.5" font-weight="600" fill="#7A5AA8" text-anchor="end" >past lessons</text>
+<rect x="1270" y="528" width="280" height="36" rx="10" fill="#F7F5FA"/>
+<text x="1286" y="551" font-size="14" font-weight="600" fill="#1D1D1F" text-anchor="start" >Others</text>
+<text x="1534" y="551" font-size="12.5" font-weight="600" fill="#7A5AA8" text-anchor="end" >open-ended</text>
+<line x1="1410.0" y1="571" x2="1410.0" y2="589" stroke="#7A5AA8" stroke-width="2" marker-end="url(#m-p)"/>
+<rect x="1270" y="595" width="280" height="195" rx="14" fill="#7A5AA8"/>
+<text x="1286" y="625" font-size="16.5" font-weight="700" fill="#FFFFFF" text-anchor="start" >Ideas → features</text>
+<text x="1286" y="651" font-size="13" font-weight="500" fill="#FFFFFF" text-anchor="start" font-style="italic">Like the minimum-pay slide in</text>
+<text x="1286" y="670" font-size="13" font-weight="500" fill="#FFFFFF" text-anchor="start" font-style="italic">cdss_us_sbs: customers sliding while</text>
+<text x="1286" y="689" font-size="13" font-weight="500" fill="#FFFFFF" text-anchor="start" font-style="italic">still current will carry more balance.</text>
+<text x="1286" y="712" font-size="12.5" font-weight="600" fill="#E7DFF3" text-anchor="start" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">cites kp-0042</text>
+<line x1="1190" y1="294" x2="1242" y2="294" stroke="#7A5AA8" stroke-width="2.4" marker-end="url(#m-p)"/>
+<text x="1218.0" y="282" font-size="12" font-weight="700" fill="#7A5AA8" text-anchor="middle" font-style="italic">retrieve</text>
+<path d="M1148,370.5 H1208 V460 H1242" stroke="#3D6BA8" stroke-width="2.2" stroke-dasharray="7,4" fill="none" marker-end="url(#m-b)"/>
+<text x="1222" y="415.25" font-size="12" font-weight="700" fill="#3D6BA8" text-anchor="middle" font-style="italic" transform="rotate(90 1222 415.25)">analogy</text>
+</svg>
