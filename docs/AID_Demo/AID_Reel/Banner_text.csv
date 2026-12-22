@@ -1,28 +1,28 @@
-﻿Clip ID,Filename,Clip duration (s),Text starts in clip (s),Text ends in clip (s),Part,Chapter,Heading,Annotation,Badge in sample,Transparent banner
-00,00_Purpose.mp4,7.0,0,7.0,,,Actionable Insight Discovery,Turn case findings into features. Test whether they flag risk sooner.,,
+﻿Clip ID,Filename,Clip duration (s),Text starts in clip (s),Text ends in clip (s),Part,Chapter,Heading,Annotation,Badge,Transparent banner
+00,00_Purpose.mp4,7.0,0,7.0,,,Actionable Insight Discovery,Turn findings into features. Explore diversely and evaluate quickly.,,
 01,01_Entry.mp4,3.0,0,3.0,1,Entry options,Entry options,Choose how to start.,,
-02A,02A_Knowledge_base.mp4,4.0,0,4.0,1,Entry options,Option 1: Knowledge base,Choose a pattern.,SAMPLE DATA,02A.png
-02B,02B_Knowledge_to_AutoFE.mp4,3.0,0,3.0,1,Entry options,Option 1: Knowledge base,Open it in AutoFE.,SAMPLE DATA,02B.png
-03A,03A_Analyst_review.mp4,4.0,0,4.0,1,Entry options,Option 2: Case file,Review payments and spending.,ILLUSTRATION,03A.png
-03B,03B_Case_Markdown.mp4,4.0,0,4.0,1,Entry options,Option 2: Case file,Click “Discover features” in the report.,SAMPLE DATA,03B.png
-03C,03C_Case_to_AutoFE.mp4,3.0,0,3.0,1,Entry options,Option 2: Case file,AutoFE fills in the direction.,SAMPLE DATA,03C.png
-04A,04A_Analyst_ideas.mp4,4.0,0,4.0,1,Entry options,Option 3: Analyst input,Brainstorm risk signals.,ILLUSTRATION,04A.png
-04B,04B_Type_direction.mp4,4.0,0,4.0,1,Entry options,Option 3: Analyst input,Type the idea as a direction.,SAMPLE DATA,04B.png
-05,05_Auto_mode.mp4,5.0,0,5.0,1,Entry options,Option 4: Direct Auto-Discovery,AID picks a direction each round.,SAMPLE DATA,05.png
+02A,02A_Knowledge_base.mp4,4.0,0,4.0,1,Entry options,Option 1: Knowledge base,Choose a pattern.,,02A.png
+02B,02B_Knowledge_to_AutoFE.mp4,3.0,0,3.0,1,Entry options,Option 1: Knowledge base,Open it in AutoFE.,,02B.png
+03A,03A_Analyst_review.mp4,4.0,0,4.0,1,Entry options,Option 2: Case file,Review the case findings.,ILLUSTRATION,03A.png
+03B,03B_Case_Markdown.mp4,4.0,0,4.0,1,Entry options,Option 2: Case file,Click “Discover features” in the report.,,03B.png
+03C,03C_Case_to_AutoFE.mp4,3.0,0,3.0,1,Entry options,Option 2: Case file,AutoFE fills in the direction.,,03C.png
+04A,04A_Analyst_ideas.mp4,4.0,0,4.0,1,Entry options,Option 3: Analyst input,Look for changes that precede a score drop.,ILLUSTRATION,04A.png
+04B,04B_Type_direction.mp4,4.0,0,4.0,1,Entry options,Option 3: Analyst input,Type the idea as a direction.,,04B.png
+05,05_Auto_mode.mp4,5.0,0,5.0,1,Entry options,Option 4: Direct Auto-Discovery,AID picks a direction each round.,,05.png
 06,06_Generation.mp4,3.0,0,3.0,2,Feature generation,Feature generation,Turn an idea into a tested feature.,,
-07,07_Ideas.mp4,7.0,0,3.5,2,Feature generation,Feature ideation,Explore possible signals.,SAMPLE DATA,07_1.png
-07,07_Ideas.mp4,7.0,3.5,7.0,2,Feature generation,Feature ideation,Track the share paid back.,SAMPLE DATA,07_2.png
-08,08_Build.mp4,8.0,0,4.0,2,Feature generation,Feature construction,Measure the two-month drop in repayment share.,SAMPLE DATA,08_1.png
-08,08_Build.mp4,8.0,4.0,8.0,2,Feature generation,Feature construction,Check gains against the base model.,SAMPLE DATA,08_2.png
+07,07_Ideas.mp4,7.0,0,3.5,2,Feature generation,Feature ideation,Explore possible signals.,,07_1.png
+07,07_Ideas.mp4,7.0,3.5,7.0,2,Feature generation,Feature ideation,Track the share paid back.,,07_2.png
+08,08_Build.mp4,8.0,0,4.0,2,Feature generation,Feature construction,Measure the two-month drop in repayment share.,,08_1.png
+08,08_Build.mp4,8.0,4.0,8.0,2,Feature generation,Feature construction,Check gains against the base model.,,08_2.png
 09,09_Evaluation.mp4,4.0,0,4.0,3,Evaluation,Evaluation,Test models or compare cases directly.,,
-10A,10A_POT_metrics.mp4,4.0,0,4.0,3,Evaluation,POT_US_SBS   /   Metrics and segmentation,Check the overall gain.,SAMPLE DATA,10A.png
-10B,10B_POT_segments.mp4,6.0,0,6.0,3,Evaluation,POT_US_SBS   /   Metrics and segmentation,Compare gains by segment.,SAMPLE DATA,10B.png
-11A,11A_CDSS_metrics.mp4,4.0,0,4.0,3,Evaluation,CDSS_US_SBS   /   Metrics and inference,Check performance against the base model.,SAMPLE DATA,11A.png
-11B,11B_CDSS_inference.mp4,5.0,0,5.0,3,Evaluation,CDSS_US_SBS   /   Metrics and inference,Do cases get flagged sooner?,SAMPLE DATA,11B.png
-12,12_CBO_comparison.mp4,8.0,0,8.0,3,Evaluation,CBO   /   Comparison without a model,Compare cases with non-cases.,SAMPLE DATA,12.png
+10A,10A_POT_metrics.mp4,4.0,0,4.0,3,Evaluation,POT_US_SBS   /   Metrics and segmentation,Check the overall gain.,,10A.png
+10B,10B_POT_segments.mp4,6.0,0,6.0,3,Evaluation,POT_US_SBS   /   Metrics and segmentation,Compare gains by segment.,,10B.png
+11A,11A_CDSS_metrics.mp4,4.0,0,4.0,3,Evaluation,CDSS_US_SBS   /   Metrics and inference,Check performance against the base model.,,11A.png
+11B,11B_CDSS_inference.mp4,5.0,0,5.0,3,Evaluation,CDSS_US_SBS   /   Metrics and inference,Do cases get flagged sooner?,,11B.png
+12,12_CBO_comparison.mp4,8.0,0,8.0,3,Evaluation,CBO   /   Comparison without a model,Compare cases with non-cases.,,12.png
 13,13_Records.mp4,3.0,0,3.0,4,What is recorded,What is recorded,Track each run and save its lessons.,,
-14,14_Logging_board.mp4,8.0,0,8.0,4,What is recorded,Logging board,"Trace ideas, code and checks.",SAMPLE DATA,14.png
-15,15_Wiki_layout.mp4,6.0,0,6.0,4,What is recorded,Wiki layout,"Find sources, domain pages and results.",,15.png
-16A,16A_Wiki_history.mp4,4.0,0,4.0,4,What is recorded,Wiki updates,Open the evaluation commit.,SAMPLE DATA,16A.png
-16B,16B_Wiki_diff.mp4,6.0,0,6.0,4,What is recorded,Wiki updates,Review the changes and lessons.,SAMPLE DATA,16B.png
+14,14_Logging_board.mp4,8.0,0,8.0,4,What is recorded,Logging board,"Trace ideas, code and checks.",,14.png
+15,15_Wiki_layout.mp4,6.0,0,6.0,4,What is recorded,Wiki layout,Explore four business domains.,,15.png
+16A,16A_Wiki_history.mp4,4.0,0,4.0,4,What is recorded,Wiki updates,Open the evaluation commit.,,16A.png
+16B,16B_Wiki_diff.mp4,6.0,0,6.0,4,What is recorded,Wiki updates,Review the changes and lessons.,,16B.png
 17,17_Close.mp4,3.0,0,3.0,,,Each result informs the next search.,Actionable Insight Discovery,,

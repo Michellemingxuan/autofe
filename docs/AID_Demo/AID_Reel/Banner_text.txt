@@ -1,6 +1,6 @@
 
 00   Actionable Insight Discovery   (7s)
-0–7s   Turn case findings into features. Test whether they flag risk sooner.
+0–7s   Turn findings into features. Explore diversely and evaluate quickly.
 
 01   Entry options   (3s)
 0–3s   Choose how to start.
@@ -15,7 +15,7 @@ Part 1 / 4   Entry options
 
 03A   Option 2: Case file   (4s)
 Part 1 / 4   Entry options
-0–4s   Review payments and spending.
+0–4s   Review the case findings.
 
 03B   Option 2: Case file   (4s)
 Part 1 / 4   Entry options
@@ -27,7 +27,7 @@ Part 1 / 4   Entry options
 
 04A   Option 3: Analyst input   (4s)
 Part 1 / 4   Entry options
-0–4s   Brainstorm risk signals.
+0–4s   Look for changes that precede a score drop.
 
 04B   Option 3: Analyst input   (4s)
 Part 1 / 4   Entry options
@@ -82,7 +82,7 @@ Part 4 / 4   What is recorded
 
 15   Wiki layout   (6s)
 Part 4 / 4   What is recorded
-0–6s   Find sources, domain pages and results.
+0–6s   Explore four business domains.
 
 16A   Wiki updates   (4s)
 Part 4 / 4   What is recorded

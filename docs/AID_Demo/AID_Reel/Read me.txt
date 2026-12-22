@@ -1,11 +1,17 @@
-AID demo   /   1080p · 24 fps · silent
+AID demo   /   1080p · 24 fps · 2 minutes · silent
 
-Import Captioned into iMovie to rearrange the 25 standalone clips. The complete sample movie is AID_Demo.mp4. Clip numbers are a suggested order. No continuous overlay or editor is required.
+The case details and evaluation results are illustrative. The banners omit data labels. Verify the numbers before presenting them as results.
 
-To rewrite a caption or change the chapter order, use the matching Clean clip and add a title in iMovie. Clean clips omit the lower banner. On-screen UI text, chapter cards and illustrations are part of the footage. The original chapter numbers are visible on the chapter cards and the captioned copies.
+In iMovie, import all 25 files from Captioned in filename order. Each clip carries its own captions. Clean has matching footage without the lower banner. Banner_PNGs contains separate overlays. Use Fit and match each PNG to the times in Banner_text.csv. Scenes 07 and 08 have two captions each.
 
-Banner_text.csv and Banner_text.txt contain copyable text. Times are relative to each shot. Text edits do not automatically change the videos or graphics. Banner_PNGs contains transparent full-frame graphics with neutral labels for use over real footage. Set the crop to Fit. For 07 and 08 use the two PNGs in sequence. The example footage uses illustrative values. Keep sample labels on sample footage.
+CASE FINDINGS
+Open Markdown/Make_clip.html in desktop Chrome. Load one short Markdown file with a finding and a final discovery link. Preview the report, then save both 03A and 03B from the same input. Each is four seconds. The analyst reads the report on screen in 03A. In 03B the same report fills the frame and the pointer clicks the link. The click is simulated. Use the private AutoFE URL in place of localhost in the working file. Replace 03C with the recording that shows the corresponding direction.
 
-03A is the analyst animation, 03B is a separate Markdown report, and 03C is AutoFE. To replace only the report, open Markdown/Make_clip.html in desktop Chrome. Load a short Markdown excerpt with a discovery link and save a four-second MP4. It has room for a banner. Use the 03B PNG or your own title. The click is simulated. Replace localhost in the actual Markdown with your private AutoFE address.
+For iMovie, use the 03A and 03B banner PNGs over the new clips. For the CSV renderer, put both MP4s in Recordings. Use a single copy of each ID. Loading a file does not change the bundled originals.
 
-04A is the brainstorming animation and 04B is typing. To use real footage, replace 04B alone. POT metrics and segmentation are 10A and 10B.
+RENDER FROM CSV
+Edit Heading, Annotation, Chapter and Badge in Banner_text.csv. Save as UTF-8 CSV with the same headers. Banner_text.txt is a reference only. Double-click Render.command on a Mac or run python3 render.py from this folder. Requires Python 3.9+, Pillow and FFmpeg with libx264. No network calls are needed.
+
+Each render creates a new timestamped folder with AID_Demo.mp4, Clips, Banners and the CSV used. Reorder rows to change the sequence. Keep rows for the same filename together. All caption times are relative to their own clip. If changing duration, update every row for that clip. The last annotation lasts until the clip ends. The Transparent banner column identifies the packaged artwork. The renderer draws new banners from your text.
+
+To replace UI shots, put one trimmed recording per ID in Recordings, such as 04B.mp4, 10A.mov or 10B.mp4. The renderer fits recordings above the banner except 03A and 03B, which already reserve the strip. Longer footage is trimmed and shorter footage holds its final frame. The analyst animation in 04A stays independent of 04B. The wiki diagram in 15 uses examples from four domains.
