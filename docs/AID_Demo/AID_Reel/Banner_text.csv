@@ -6,7 +6,7 @@
 03A,03A_Analyst_review.mp4,4.0,0,4.0,1,Entry options,Option 2: Case file,Review the case findings.,ILLUSTRATION,03A.png
 03B,03B_Case_Markdown.mp4,4.0,0,4.0,1,Entry options,Option 2: Case file,Click “Discover features” in the report.,,03B.png
 03C,03C_Case_to_AutoFE.mp4,3.0,0,3.0,1,Entry options,Option 2: Case file,AutoFE fills in the direction.,,03C.png
-04A,04A_Analyst_ideas.mp4,4.0,0,4.0,1,Entry options,Option 3: Analyst input,Look for changes that precede a score drop.,ILLUSTRATION,04A.png
+04A,04A_Analyst_ideas.mp4,4.0,0,4.0,1,Entry options,Option 3: Analyst input,Which patterns predict a bigger lift in average daily balance?,ILLUSTRATION,04A.png
 04B,04B_Type_direction.mp4,4.0,0,4.0,1,Entry options,Option 3: Analyst input,Type the idea as a direction.,,04B.png
 05,05_Auto_mode.mp4,5.0,0,5.0,1,Entry options,Option 4: Direct Auto-Discovery,AID picks a direction each round.,,05.png
 06,06_Generation.mp4,3.0,0,3.0,2,Feature generation,Feature generation,Turn an idea into a tested feature.,,

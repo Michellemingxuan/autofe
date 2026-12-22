@@ -27,7 +27,7 @@ Part 1 / 4   Entry options
 
 04A   Option 3: Analyst input   (4s)
 Part 1 / 4   Entry options
-0–4s   Look for changes that precede a score drop.
+0–4s   Which patterns predict a bigger lift in average daily balance?
 
 04B   Option 3: Analyst input   (4s)
 Part 1 / 4   Entry options
