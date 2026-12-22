@@ -1,0 +1,11 @@
+AID demo   /   1080p · 24 fps · silent
+
+Import Captioned into iMovie to rearrange the 25 standalone clips. The complete sample movie is AID_Demo.mp4. Clip numbers are a suggested order. No continuous overlay or editor is required.
+
+To rewrite a caption or change the chapter order, use the matching Clean clip and add a title in iMovie. Clean clips omit the lower banner. On-screen UI text, chapter cards and illustrations are part of the footage. The original chapter numbers are visible on the chapter cards and the captioned copies.
+
+Banner_text.csv and Banner_text.txt contain copyable text. Times are relative to each shot. Text edits do not automatically change the videos or graphics. Banner_PNGs contains transparent full-frame graphics with neutral labels for use over real footage. Set the crop to Fit. For 07 and 08 use the two PNGs in sequence. The example footage uses illustrative values. Keep sample labels on sample footage.
+
+03A is the analyst animation, 03B is a separate Markdown report, and 03C is AutoFE. To replace only the report, open Markdown/Make_clip.html in desktop Chrome. Load a short Markdown excerpt with a discovery link and save a four-second MP4. It has room for a banner. Use the 03B PNG or your own title. The click is simulated. Replace localhost in the actual Markdown with your private AutoFE address.
+
+04A is the brainstorming animation and 04B is typing. To use real footage, replace 04B alone. POT metrics and segmentation are 10A and 10B.
