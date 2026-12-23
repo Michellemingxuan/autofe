@@ -1,8 +1,11 @@
-AID demo   /   1080p · 24 fps · 2 minutes · silent
+AID demo   /   1080p · 24 fps · 2 minutes 5 seconds · silent
 
 The case details and evaluation results are illustrative. The banners omit data labels. Verify the numbers before presenting them as results.
 
-In iMovie, import all 25 files from Captioned in filename order. Each clip carries its own captions. Clean has matching footage without the lower banner. Banner_PNGs contains separate overlays. Use Fit and match each PNG to the times in Banner_text.csv. Scenes 07 and 08 have two captions each.
+In iMovie, import all 26 files from Captioned in CSV order. Place 01B_Entry_overview.mp4 between 01_Entry.mp4 and 02A_Knowledge_base.mp4. Each clip carries its own captions. Clean has matching footage without the lower banner. Banner_PNGs contains separate overlays. Use Fit and match each PNG to the times in Banner_text.csv. Scenes 07 and 08 have two captions each.
+
+ENTRY OVERVIEW
+In Banner_text.csv, find Clip ID 01B. Edit Heading for the title and Annotation for the four labels. Keep three | separators between the options. You can edit the option numbers too. Chapter sets the small heading. Save the CSV and run Render.command. To update just this page in iMovie, use the new Clips file ending in _01B.mp4. The later scene banners have their own rows.
 
 CASE FINDINGS
 Open Markdown/Make_clip.html in desktop Chrome. Load one short Markdown file with a finding and a final discovery link. Preview the report, then save both 03A and 03B from the same input. Each is four seconds. The analyst reads the report on screen in 03A. In 03B the same report fills the frame and the pointer clicks the link. The click is simulated. Use the private AutoFE URL in place of localhost in the working file. Replace 03C with the recording that shows the corresponding direction.

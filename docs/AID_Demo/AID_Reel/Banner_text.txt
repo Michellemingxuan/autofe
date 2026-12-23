@@ -5,6 +5,9 @@
 01   Entry options   (3s)
 0–3s   Choose how to start.
 
+01B   Four ways to start   (5s)
+0–5s   Option 1: Knowledge base | Option 2: Case review | Option 3: Analyst brainstorming | Option 4: Autonomous exploration
+
 02A   Option 1: Knowledge base   (4s)
 Part 1 / 4   Entry options
 0–4s   Choose a pattern.

@@ -1,6 +1,7 @@
 ﻿Clip ID,Filename,Clip duration (s),Text starts in clip (s),Text ends in clip (s),Part,Chapter,Heading,Annotation,Badge,Transparent banner
 00,00_Purpose.mp4,7.0,0,7.0,,,Actionable Insight Discovery,Turn findings into features. Explore diversely and evaluate quickly.,,
 01,01_Entry.mp4,3.0,0,3.0,1,Entry options,Entry options,Choose how to start.,,
+01B,01B_Entry_overview.mp4,5.0,0,5.0,1,Entry options,Four ways to start,Option 1: Knowledge base | Option 2: Case review | Option 3: Analyst brainstorming | Option 4: Autonomous exploration,,01B.png
 02A,02A_Knowledge_base.mp4,4.0,0,4.0,1,Entry options,Option 1: Knowledge base,Choose a pattern.,,02A.png
 02B,02B_Knowledge_to_AutoFE.mp4,3.0,0,3.0,1,Entry options,Option 1: Knowledge base,Open it in AutoFE.,,02B.png
 03A,03A_Analyst_review.mp4,4.0,0,4.0,1,Entry options,Option 2: Case file,Review the case findings.,ILLUSTRATION,03A.png

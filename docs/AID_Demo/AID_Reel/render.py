@@ -64,6 +64,41 @@ def overlay(ident,row):
             put(102,613,980,one+'.',49,1,W)
             put(102,695,980,two,46,0,A,2)
         else:put(102,614 if ident=='00' else 679,977,annotation,46,1,A,3)
+    elif ident=='01B':
+        labels=[s.strip() for s in annotation.split('|')]
+        if len(labels)!=4 or not all(labels):
+            raise ValueError('01B needs four options separated by | in Annotation.')
+        put(108,115,1690,chapter.upper(),28,1,A)
+        put(102,191,1700,heading,88,2)
+        for j,label in enumerate(labels):
+            x=108+880*(j%2)
+            y=361+301*(j//2)
+            d.rectangle((x,y,x+800,y+3),fill='#536F92')
+            x0,y0=x+3,y+54
+            def stroke(*points):
+                d.line([(x0+a,y0+b) for a,b in points],fill=A,width=5,joint='curve')
+            if j==0:
+                for side in (-1,1):
+                    stroke((36,15),(36+side*13,8),(36+side*34,6),
+                           (36+side*34,54),(36+side*13,56),(36,63),(36,15))
+            elif j==1:
+                stroke((44,61),(3,61),(3,3),(50,3),(50,22))
+                stroke((13,17),(39,17))
+                stroke((13,29),(25,29))
+                d.ellipse((x0+30,y0+25,x0+60,y0+55),outline=A,width=5)
+                stroke((55,50),(70,65))
+            elif j==2:
+                d.arc((x0+14,y0+1,x0+58,y0+45),125,415,fill=A,width=5)
+                stroke((24,39),(28,50),(44,50),(48,39))
+                stroke((28,60),(44,60))
+                stroke((0,23),(8,23))
+                stroke((64,23),(72,23))
+            else:
+                d.ellipse((x0+3,y0,x0+69,y0+66),outline=A,width=5)
+                stroke((52,16),(43,40),(20,50),(29,26),(52,16))
+            prefix,sep,title=label.partition(':')
+            if sep:put(x+104,y+70,690,prefix.strip(),33,1,A)
+            put(x,y+151,801,title.strip() if sep else label,54,1,W)
     elif ident in ('01','06','09','13'):
         d.rectangle((0,0,1919,1079),fill=N)
         put(108,134,1670,'ACTIONABLE INSIGHT DISCOVERY     /     AID',28,1,A)
